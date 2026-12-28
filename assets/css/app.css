@@ -1610,3 +1610,143 @@ table.data-table tr:last-child td {
   background: var(--crimson-50);
   color: var(--crimson-700);
 }
+
+/* ==========================================================================
+   V1.4 ENHANCEMENTS: DUAL AYAM STOCK (GEPREK & BAKAR), ROLE PILL, MULTI-USER
+   ========================================================================== */
+
+.pos-stock-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.pos-stock-grid .pos-stock-banner {
+  margin-bottom: 0;
+}
+
+.pos-stock-banner.bakar {
+  background: linear-gradient(135deg, #3B1208 0%, #7C2D12 100%);
+  border: 1px solid rgba(251, 146, 60, 0.25);
+}
+
+.pos-stock-banner.bakar strong {
+  color: #FDBA74;
+}
+
+.hero-ayam-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+
+.hero-ayam-grid .hero-ayam-card {
+  margin-bottom: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+}
+
+.hero-ayam-card.bakar {
+  background: linear-gradient(135deg, #3B1208 0%, #7C2D12 55%, #9A3412 100%);
+  border: 1px solid rgba(251, 146, 60, 0.28);
+}
+
+.role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: var(--crimson-50);
+  color: var(--crimson-700);
+  border: 1px solid #FECACA;
+  white-space: nowrap;
+}
+
+.role-pill.kasir {
+  background: var(--amber-50);
+  color: var(--amber-700);
+  border-color: #FDE68A;
+}
+
+.mobile-only-btn {
+  display: none;
+}
+
+.btn-telegram {
+  background: #0284C7;
+  color: #FFFFFF;
+  border: 1px solid #0369A1;
+}
+
+.btn-telegram:hover:not(:disabled) {
+  background: #0369A1;
+}
+
+@media (max-width: 860px) {
+  .pos-stock-grid,
+  .hero-ayam-grid {
+    grid-template-columns: 1fr;
+  }
+  .mobile-only-btn {
+    display: inline-flex;
+  }
+}
+
+/* ==========================================================================
+   V1.5 ENHANCEMENTS: SHIFT LOCK, BLIND CLOSING, AUDIT LOG & TELEGRAM CONFIG
+   ========================================================================== */
+
+.shift-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 13px 16px;
+  border-radius: var(--radius-md);
+  margin-bottom: 14px;
+  border: 1px solid transparent;
+}
+
+.shift-banner.locked {
+  background: #FEF2F2;
+  border-color: #FECACA;
+  color: #991B1B;
+}
+
+.shift-banner.active {
+  background: #ECFDF5;
+  border-color: #A7F3D0;
+  color: #065F46;
+}
+
+.locked-price-tag {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-500);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-left: 5px;
+  vertical-align: middle;
+}
+
+.tg-user-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-alt);
+}

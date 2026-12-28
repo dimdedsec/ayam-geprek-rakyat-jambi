@@ -19,6 +19,13 @@
     logStok: [],
     profil: null,
     report: null,
+    users: [],
+    activeShift: null,
+    shifts: [],
+    auditLogs: [],
+    telegramSettings: null,
+    role: 'OWNER',
+    userName: '', 
     // POS state
     posCategory: 'Semua',
     posSearch: '',
@@ -227,12 +234,47 @@
     return state.stok.find(s => s.id_stok === id);
   }
 
+  function isOwner() {
+    return String(state.role || 'OWNER').toUpperCase() === 'OWNER';
+  }
+
+  function syncRoleFromSession() {
+    const u = window.GeprekAPI.getUser();
+    if (u && typeof u === 'object') {
+      if (u.role) state.role = String(u.role).toUpperCase();
+      state.userName = u.name || u.nama_lengkap || u.username || '';
+    } else if (typeof u === 'string' && u) {
+      state.userName = u;
+    }
+  }
+
+  function applyRolePermissions() {
+    const owner = isOwner();
+    const ownerOnlyTabs = ['laporan', 'audit', 'ai', 'pengaturan'];
+    document.querySelectorAll('#sidebar-nav [data-tab], #mobile-nav [data-tab]').forEach(btn => {
+      if (ownerOnlyTabs.includes(btn.dataset.tab)) {
+        btn.classList.toggle('hidden', !owner);
+      }
+    });
+    const pill = document.getElementById('user-role-pill');
+    if (pill) {
+      pill.classList.remove('hidden');
+      pill.classList.toggle('kasir', !owner);
+      const labelName = state.userName ? ' • ' + state.userName : '';
+      pill.textContent = (owner ? 'OWNER' : 'KASIR') + labelName;
+    }
+    if (!owner && ownerOnlyTabs.includes(state.activeTab)) {
+      state.activeTab = 'pos';
+    }
+  }
+
   /* ========================================================================
    * INITIALIZATION & AUTHENTICATION FLOW
    * ======================================================================== */
 
   function applyBootstrapPayload(data) {
     if (!data) return;
+    if (data.role) state.role = String(data.role).toUpperCase();
     state.kategori = data.kategori || [];
     state.menu = data.menu || [];
     state.stok = data.stok || [];
@@ -240,8 +282,14 @@
     state.transaksi = data.transaksi || [];
     state.keuangan = data.keuangan || [];
     state.logStok = data.log_stok || [];
+    state.users = data.users || [];
+    state.activeShift = data.active_shift || null;
+    state.shifts = data.shifts || [];
+    state.auditLogs = data.audit_logs || [];
+    state.telegramSettings = data.telegram_settings || null;
     state.report = data.report || null;
     if (data.profil) syncProfileToLocal(data.profil);
+    applyRolePermissions();
     updateNavBadges();
   }
 
@@ -291,8 +339,10 @@
   }
 
   function showAppView() {
+    syncRoleFromSession();
     document.getElementById('auth-view').classList.add('hidden');
     document.getElementById('app-view').classList.remove('hidden');
+    applyRolePermissions();
     updatePrinterPill();
   }
 
@@ -389,12 +439,17 @@
 
     document.getElementById('btn-refresh').onclick = () => loadBootstrap(true);
 
-    document.getElementById('btn-logout').onclick = () => {
+    const doLogout = () => {
       window.GeprekAPI.clearSession();
       window.GeprekAPI.clearCachedBootstrap();
+      state.role = 'OWNER';
+      state.userName = '';
       showAuthView();
       toast('Anda telah keluar dari sesi.');
     };
+    document.getElementById('btn-logout').onclick = doLogout;
+    const mobLogout = document.getElementById('btn-mobile-logout');
+    if (mobLogout) mobLogout.onclick = doLogout;
 
     document.getElementById('btn-sidebar-printer').onclick = async () => {
       try {
@@ -511,9 +566,20 @@
       bShop.textContent = shopCount;
       bShop.classList.toggle('hidden', shopCount === 0);
     }
+
+    const pvCount = state.transaksi.filter(t => String(t.status) === 'PENDING_VOID').length;
+    const bPv = document.getElementById('badge-pending-void');
+    if (bPv) {
+      bPv.textContent = pvCount;
+      bPv.classList.toggle('hidden', pvCount === 0 || !isOwner());
+    }
   }
 
   function switchTab(tab) {
+    if (!isOwner() && ['laporan', 'audit', 'ai', 'pengaturan'].includes(tab)) {
+      toast('Menu ini khusus untuk akun Owner.', 'error');
+      tab = 'pos';
+    }
     state.activeTab = tab;
     state.mobileCartOpen = false;
     document.querySelectorAll('#sidebar-nav [data-tab], #mobile-nav [data-tab]').forEach(el => {
@@ -525,7 +591,8 @@
       stok: ['Stok Ayam & Minuman Saset', 'Pantau sisa ayam goreng geprek siap jual dan stok minuman'],
       belanja: ['List Belanja Bahan Pokok', 'Daftar belanja pasar harian yang otomatis masuk perhitungan modal'],
       laporan: ['Modal & Laba Rugi', 'Rekap omzet, pengeluaran bahan pokok, operasional, dan profit bersih'],
-      riwayat: ['Riwayat Transaksi & Struk', 'Cari transaksi, cetak ulang nota, atau batalkan (void) pesanan'],
+      riwayat: ['Riwayat Transaksi & Struk', 'Cari transaksi, cetak ulang nota, atau ajukan/batalkan pesanan'],
+      audit: ['Void & Audit Log Anti-Fraud', 'Persetujuan permintaan void kasir, riwayat Blind Closing shift & log keamanan'],
       ai: ['Asisten AI & Scan Struk OCR', 'Didukung Gemini 3.5 Flash-Lite — chat operasional & baca foto struk otomatis'],
       pengaturan: ['Menu, Printer & Keamanan', 'Kelola daftar menu, koneksi Bluetooth, dan kata sandi']
     };
@@ -559,6 +626,7 @@
       case 'belanja': renderBelanjaTab(container); break;
       case 'laporan': renderLaporanTab(container); break;
       case 'riwayat': renderRiwayatTab(container); break;
+      case 'audit': renderAuditTab(container); break;
       case 'ai': renderAiTab(container); break;
       case 'pengaturan': renderPengaturanTab(container); break;
     }
@@ -581,6 +649,9 @@
 
     const ayamStok = getStockById('STK-AYAM-01');
     const sisaAyam = ayamStok ? Number(ayamStok.stok_saat_ini) : 0;
+    const ayamBakarStok = getStockById('STK-AYAM-BAKAR-01');
+    const sisaAyamBakar = ayamBakarStok ? Number(ayamBakarStok.stok_saat_ini) : 0;
+    if (!isOwner()) state.discount = 0;
 
     const menuCardsHtml = filtered.map(m => {
       let stockText = 'Siap';
@@ -625,12 +696,31 @@
     const fabLabel = document.getElementById('mobile-cart-fab-label');
     if (fabLabel) fabLabel.textContent = `Keranjang (${totalQty}) • ${rp(total)}`;
 
+    const shiftLocked = !isOwner() && !state.activeShift;
+    const shiftBannerHtml = !isOwner() ? (
+      shiftLocked
+        ? `<div class="shift-banner locked">
+             <div>
+               <div style="font-weight:800; font-size:14px;">🔒 Kasir Terkunci — Anda Belum Buka Shift</div>
+               <div style="font-size:12.5px; opacity:0.88;">Masukkan modal awal laci terlebih dahulu sebelum melayani transaksi.</div>
+             </div>
+             <button type="button" id="btn-open-shift" class="btn btn-primary btn-sm">Buka Shift Sekarang</button>
+           </div>`
+        : `<div class="shift-banner active">
+             <div>
+               <div style="font-weight:800; font-size:13.5px;">🟢 Shift Aktif &bull; Mulai ${esc(String(state.activeShift.waktu_buka || '').replace('T', ' ').slice(0, 16))}</div>
+               <div style="font-size:12px; opacity:0.88;">Modal Awal Laci: <b class="mono">${rp(state.activeShift.modal_awal)}</b> &bull; Harga menu terkunci otomatis</div>
+             </div>
+             <button type="button" id="btn-close-shift" class="btn btn-danger-soft btn-sm">Tutup Shift (Blind Closing)</button>
+           </div>`
+    ) : '';
+
     const cartRowsHtml = state.cart.length === 0
       ? `<div style="text-align:center; padding:34px 12px; color:var(--ink-400);">Belum ada pesanan.<br/>Ketuk menu di sebelah kiri untuk menambahkan.</div>`
       : state.cart.map((it, idx) => `
           <div class="cart-row">
             <div class="cart-row-top">
-              <span>${esc(it.nama_menu)}</span>
+              <span>${esc(it.nama_menu)}${!isOwner() ? '<span class="locked-price-tag">Harga Terkunci</span>' : ''}</span>
               <span class="mono" style="color:var(--crimson-700);">${rp(it.harga * it.qty)}</span>
             </div>
             <div class="cart-row-controls">
@@ -649,19 +739,31 @@
         `).join('');
 
     container.innerHTML = `
+      ${shiftBannerHtml}
       <div class="pos-layout">
         <div>
-          <div class="pos-stock-banner">
-            <div>
-              <div style="font-size:11.5px; text-transform:uppercase; letter-spacing:0.08em; color:rgba(250,248,245,0.65);">Stok Ayam Goreng Geprek Siap Jual</div>
-              <div style="display:flex; align-items:baseline; gap:8px; margin-top:2px;">
-                <strong>${sisaAyam} potong</strong>
-                <span style="font-size:12px; color:rgba(250,248,245,0.65);">terjual hari ini: ${ayamStok ? ayamStok.keluar_hari : 0}</span>
+          <div class="pos-stock-grid">
+            <div class="pos-stock-banner">
+              <div>
+                <div style="font-size:11px; text-transform:uppercase; letter-spacing:0.08em; color:rgba(250,248,245,0.68);">Ayam Geprek Siap Jual</div>
+                <div style="display:flex; align-items:baseline; gap:8px; margin-top:2px; flex-wrap:wrap;">
+                  <strong>${sisaAyam} potong</strong>
+                  <span style="font-size:11.5px; color:rgba(250,248,245,0.65);">terjual: ${ayamStok ? ayamStok.keluar_hari : 0}</span>
+                </div>
               </div>
+              ${isOwner() ? `<button type="button" class="btn btn-sm" style="background:rgba(255,255,255,0.12); color:#FFF; border:1px solid rgba(255,255,255,0.2); flex-shrink:0;" id="btn-quick-add-ayam-pos">+ Geprek</button>` : ''}
             </div>
-            <button type="button" class="btn btn-sm" style="background:rgba(255,255,255,0.12); color:#FFF; border:1px solid rgba(255,255,255,0.2);" id="btn-quick-add-ayam-pos">
-              + Tambah Ayam
-            </button>
+
+            <div class="pos-stock-banner bakar">
+              <div>
+                <div style="font-size:11px; text-transform:uppercase; letter-spacing:0.08em; color:rgba(254,215,170,0.82);">Ayam Bakar Siap Jual</div>
+                <div style="display:flex; align-items:baseline; gap:8px; margin-top:2px; flex-wrap:wrap;">
+                  <strong>${sisaAyamBakar} potong</strong>
+                  <span style="font-size:11.5px; color:rgba(254,215,170,0.72);">terjual: ${ayamBakarStok ? ayamBakarStok.keluar_hari : 0}</span>
+                </div>
+              </div>
+              ${isOwner() ? `<button type="button" class="btn btn-sm" style="background:rgba(255,255,255,0.14); color:#FFF; border:1px solid rgba(253,186,116,0.32); flex-shrink:0;" id="btn-quick-add-ayambakar-pos">+ Bakar</button>` : ''}
+            </div>
           </div>
 
           <div class="pos-toolbar">
@@ -699,10 +801,11 @@
               <span>Subtotal</span>
               <span class="mono">${rp(subtotal)}</span>
             </div>
+            ${isOwner() ? `
             <div class="summary-line" style="align-items:center;">
               <span>Diskon (Rp)</span>
               <input id="pos-discount" class="input mono money-input" type="text" inputmode="numeric" value="${state.discount ? formatDigits(state.discount) : ''}" placeholder="0" style="width:115px; padding:4px 8px; text-align:right;" />
-            </div>
+            </div>` : ''}
             <div class="summary-total">
               <span>Total</span>
               <span class="mono">${rp(total)}</span>
@@ -730,8 +833,8 @@
               </div>
             ` : ''}
 
-            <button id="btn-checkout" type="button" class="btn btn-primary btn-block" style="padding:12px;" ${state.cart.length === 0 ? 'disabled' : ''}>
-              Bayar &amp; Cetak Struk
+            <button id="btn-checkout" type="button" class="btn btn-primary btn-block" style="padding:12px;" ${(state.cart.length === 0 || shiftLocked) ? 'disabled' : ''}>
+              ${shiftLocked ? 'Buka Shift Dulu untuk Transaksi' : 'Bayar &amp; Cetak Struk'}
             </button>
           </div>
         </aside>
@@ -753,9 +856,19 @@
       };
     }
 
+    const btnOpenShift = document.getElementById('btn-open-shift');
+    if (btnOpenShift) btnOpenShift.onclick = openShiftModal;
+    const btnCloseShift = document.getElementById('btn-close-shift');
+    if (btnCloseShift) btnCloseShift.onclick = openBlindClosingModal;
+
     container.querySelectorAll('[data-add-menu]').forEach(btn => {
       btn.onclick = () => {
         if (btn.classList.contains('out-of-stock')) return;
+        if (!isOwner() && !state.activeShift) {
+          toast('Silakan klik "Buka Shift Sekarang" terlebih dahulu.', 'error');
+          openShiftModal();
+          return;
+        }
         addToCart(btn.dataset.addMenu);
       };
     });
@@ -854,6 +967,9 @@
     const quickAyamBtn = document.getElementById('btn-quick-add-ayam-pos');
     if (quickAyamBtn) quickAyamBtn.onclick = () => openAdjustStockModal(ayamStok || { id_stok: 'STK-AYAM-01', nama_item: 'Ayam Goreng Geprek Siap Jual', satuan: 'potong', stok_saat_ini: sisaAyam });
 
+    const quickBakarBtn = document.getElementById('btn-quick-add-ayambakar-pos');
+    if (quickBakarBtn) quickBakarBtn.onclick = () => openAdjustStockModal(ayamBakarStok || { id_stok: 'STK-AYAM-BAKAR-01', nama_item: 'Ayam Bakar Siap Jual', satuan: 'potong', stok_saat_ini: sisaAyamBakar });
+
     const checkoutBtn = document.getElementById('btn-checkout');
     if (checkoutBtn) checkoutBtn.onclick = submitCheckout;
   }
@@ -861,7 +977,7 @@
   function addToCart(menuId) {
     const m = state.menu.find(x => x.id_menu === menuId);
     if (!m) return;
-    const allowLevel = Number(m.potong_ayam_terpakai) > 0 || String(m.kategori).toLowerCase().includes('geprek');
+    const allowLevel = Number(m.potong_ayam_terpakai) > 0 || m.link_stok_id === 'STK-AYAM-BAKAR-01' || /geprek|bakar/i.test(String(m.kategori) + ' ' + String(m.nama_menu));
     const existing = state.cart.find(c => c.id_menu === menuId && (!allowLevel || c.level === 'Lv 2'));
     if (existing) {
       existing.qty += 1;
@@ -922,6 +1038,102 @@
     }
   }
 
+  function openShiftModal() {
+    const ayam = getStockById('STK-AYAM-01');
+    const bakar = getStockById('STK-AYAM-BAKAR-01');
+    openModal(
+      'Buka Shift Kasir',
+      `
+        <p style="margin-top:0; font-size:13px; color:var(--ink-600);">
+          Catat modal uang kembalian di laci sebelum mulai berjualan. Stok awal shift otomatis direkam untuk perbandingan saat Tutup Shift (Blind Closing).
+        </p>
+        <div class="field">
+          <label>Modal Awal Laci Kasir (Rp)</label>
+          <input id="shf-modal" class="input mono money-input" type="text" inputmode="numeric" value="200.000" />
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; padding:10px 12px; background:var(--surface-alt); border:1px solid var(--border); border-radius:8px; font-size:12.5px;">
+          <div>Stok Awal Geprek:<br/><b class="mono">${ayam ? ayam.stok_saat_ini : 0} potong</b></div>
+          <div>Stok Awal Bakar:<br/><b class="mono">${bakar ? bakar.stok_saat_ini : 0} potong</b></div>
+        </div>
+      `,
+      `<button type="button" class="btn btn-primary" id="btn-confirm-open-shift">Mulai Shift Sekarang</button>`
+    );
+
+    document.getElementById('btn-confirm-open-shift').onclick = async () => {
+      const btn = document.getElementById('btn-confirm-open-shift');
+      btn.disabled = true;
+      btn.textContent = 'Membuka shift...';
+      try {
+        const res = await window.GeprekAPI.call('open_shift', {
+          modal_awal: parseMoney(document.getElementById('shf-modal').value)
+        });
+        state.activeShift = res.shift;
+        closeModal();
+        toast(res.message || 'Shift kasir dibuka!', 'success');
+        renderCurrentTab();
+        loadBootstrap(false, true);
+      } catch (err) {
+        toast(err.message, 'error');
+        btn.disabled = false;
+        btn.textContent = 'Mulai Shift Sekarang';
+      }
+    };
+  }
+
+  function openBlindClosingModal() {
+    openModal(
+      'Tutup Shift Buta (Blind Closing)',
+      `
+        <div style="padding:10px 12px; background:#FEF2F2; border:1px solid #FECACA; border-radius:8px; font-size:12.5px; color:#991B1B; margin-bottom:14px;">
+          <b>Mode Anti-Fraud:</b> Angka sistem disembunyikan agar penghitungan uang fisik di laci &amp; sisa ayam di etalase dilakukan secara jujur. Selisih otomatis dilaporkan ke Telegram Owner.
+        </div>
+        <div class="field">
+          <label>Total Uang Tunai Fisik di Laci (Rp)</label>
+          <input id="bc-tunai" class="input mono money-input" type="text" inputmode="numeric" placeholder="Hitung seluruh uang tunai di laci..." />
+        </div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label>Sisa Fisik Ayam Geprek (Ptg)</label>
+            <input id="bc-geprek" class="input mono" type="number" min="0" value="0" />
+          </div>
+          <div class="field">
+            <label>Sisa Fisik Ayam Bakar (Ptg)</label>
+            <input id="bc-bakar" class="input mono" type="number" min="0" value="0" />
+          </div>
+        </div>
+        <div class="field">
+          <label>Catatan Shift (Opsional)</label>
+          <textarea id="bc-note" class="textarea" rows="2" placeholder="Misal: 1 potong ayam jatuh, atau serah terima ke shift malam..."></textarea>
+        </div>
+      `,
+      `<button type="button" class="btn btn-primary" id="btn-submit-blind-close">Submit &amp; Tutup Shift</button>`
+    );
+
+    document.getElementById('btn-submit-blind-close').onclick = async () => {
+      if (!confirm('Pastikan hitungan uang fisik dan sisa ayam sudah benar. Lanjutkan Tutup Shift?')) return;
+      const btn = document.getElementById('btn-submit-blind-close');
+      btn.disabled = true;
+      btn.textContent = 'Mengirim laporan...';
+      try {
+        const res = await window.GeprekAPI.call('close_shift', {
+          fisik_tunai: parseMoney(document.getElementById('bc-tunai').value),
+          fisik_sisa_geprek: Number(document.getElementById('bc-geprek').value) || 0,
+          fisik_sisa_bakar: Number(document.getElementById('bc-bakar').value) || 0,
+          catatan: document.getElementById('bc-note').value.trim()
+        });
+        state.activeShift = null;
+        closeModal();
+        toast(res.message || 'Shift berhasil ditutup!', 'success');
+        renderCurrentTab();
+        loadBootstrap(false, true);
+      } catch (err) {
+        toast(err.message, 'error');
+        btn.disabled = false;
+        btn.textContent = 'Submit & Tutup Shift';
+      }
+    };
+  }
+
   function openReceiptModal(trx) {
     const outlet = window.GeprekAPI.getOutletMeta();
     const parsedTrx = Object.assign({}, trx);
@@ -930,17 +1142,19 @@
     }
     const previewText = window.ThermalPrinter.buildReceiptTextPreview(parsedTrx, outlet);
 
+    const isTestPrint = parsedTrx.id_transaksi === 'TEST-PRINT-001';
     openModal(
       'Struk Transaksi ' + (parsedTrx.id_transaksi || ''),
       `
         <div class="receipt-paper">${outlet.logo ? `<img class="receipt-logo" src="${esc(outlet.logo)}" alt="Logo" />` : ""}${esc(previewText)}</div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:14px;">
-          <button type="button" id="btn-print-ble" class="btn btn-primary">Cetak Bluetooth (BLE)</button>
+          <button type="button" id="btn-print-ble" class="btn btn-primary">Cetak Thermal (BLE)</button>
           <button type="button" id="btn-print-rawbt" class="btn btn-dark">Cetak via RawBT</button>
         </div>
-        <button type="button" id="btn-print-browser" class="btn btn-outline btn-block" style="margin-top:8px;">
-          Print 58mm / Simpan PDF
-        </button>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px;">
+          <button type="button" id="btn-print-browser" class="btn btn-outline">Export PDF / 58mm</button>
+          <button type="button" id="btn-send-tg-receipt" class="btn btn-telegram" ${isTestPrint ? 'disabled title="Hanya untuk transaksi nyata"' : ''}>Kirim ke Telegram</button>
+        </div>
       `,
       `<button type="button" class="btn btn-outline" id="btn-receipt-done">Selesai</button>`
     );
@@ -960,6 +1174,22 @@
     document.getElementById('btn-print-browser').onclick = () => {
       window.ThermalPrinter.printBrowser(parsedTrx, outlet);
     };
+    const btnTg = document.getElementById('btn-send-tg-receipt');
+    if (btnTg && !isTestPrint) {
+      btnTg.onclick = async () => {
+        btnTg.disabled = true;
+        btnTg.textContent = 'Mengirim...';
+        try {
+          const res = await window.GeprekAPI.call('send_receipt_telegram', { id_transaksi: parsedTrx.id_transaksi });
+          toast(res.message || 'Struk dikirim ke semua Allowed User ID Telegram!', 'success');
+          btnTg.textContent = 'Terkirim ke Telegram';
+        } catch (err) {
+          toast(err.message, 'error');
+          btnTg.disabled = false;
+          btnTg.textContent = 'Kirim ke Telegram';
+        }
+      };
+    }
   }
 
   /* ========================================================================
@@ -967,46 +1197,143 @@
    * ======================================================================== */
 
   function renderStokTab(container) {
+    const owner = isOwner();
     const ayam = state.stok.find(s => s.id_stok === 'STK-AYAM-01') || state.stok.find(s => s.tipe === 'AYAM_POTONG');
-    const others = state.stok.filter(s => !ayam || s.id_stok !== ayam.id_stok);
+    const ayamBakar = state.stok.find(s => s.id_stok === 'STK-AYAM-BAKAR-01') || state.stok.find(s => s.tipe === 'AYAM_BAKAR');
+    const heroIds = [ayam && ayam.id_stok, ayamBakar && ayamBakar.id_stok].filter(Boolean);
+    const others = state.stok.filter(s => !heroIds.includes(s.id_stok));
 
     container.innerHTML = `
-      ${ayam ? `
-        <div class="hero-ayam-card">
-          <div>
-            <div style="font-size:12px; text-transform:uppercase; letter-spacing:0.1em; color:rgba(255,255,255,0.7);">
-              Stok Utama &bull; Ayam Goreng Geprek Siap Jual
+      <div class="hero-ayam-grid">
+        ${ayam ? `
+          <div class="hero-ayam-card">
+            <div>
+              <div style="font-size:11.5px; text-transform:uppercase; letter-spacing:0.09em; color:rgba(255,255,255,0.72);">
+                Stok Utama &bull; Ayam Goreng Geprek
+              </div>
+              <div style="display:flex; align-items:baseline; gap:10px; margin:6px 0;">
+                <div class="hero-ayam-count">${ayam.stok_saat_ini}</div>
+                <div style="font-size:15px; color:rgba(255,255,255,0.82);">potong siap jual</div>
+              </div>
+              <div style="font-size:12.5px; color:rgba(255,255,255,0.74);">
+                Awal: <b class="mono">${ayam.stok_awal_hari}</b> &bull;
+                Masuk: <b class="mono">+${ayam.masuk_hari}</b> &bull;
+                Keluar: <b class="mono">-${ayam.keluar_hari}</b> &bull;
+                Min: <b class="mono">${ayam.min_alert}</b>
+              </div>
             </div>
-            <div style="display:flex; align-items:baseline; gap:12px; margin:8px 0;">
-              <div class="hero-ayam-count">${ayam.stok_saat_ini}</div>
-              <div style="font-size:16px; color:rgba(255,255,255,0.8);">potong siap jual</div>
+            ${owner ? `
+            <div>
+              <div style="font-size:11px; color:rgba(255,255,255,0.72); margin-bottom:7px;">Tambah Batch Goreng Baru:</div>
+              <div class="quick-adjust-group">
+                <button type="button" class="btn-quick-stock" data-quick-ayam="5">+5</button>
+                <button type="button" class="btn-quick-stock" data-quick-ayam="10">+10</button>
+                <button type="button" class="btn-quick-stock" data-quick-ayam="20">+20</button>
+                <button type="button" class="btn-quick-stock" data-quick-ayam="-1">-1</button>
+                <button type="button" class="btn-quick-stock" id="btn-opname-ayam" style="background:rgba(255,255,255,0.2);">Atur Manual</button>
+              </div>
+            </div>` : ''}
+          </div>
+        ` : ''}
+
+        ${ayamBakar ? `
+          <div class="hero-ayam-card bakar">
+            <div>
+              <div style="font-size:11.5px; text-transform:uppercase; letter-spacing:0.09em; color:rgba(254,215,170,0.84);">
+                Stok Olahan Khusus &bull; Ayam Bakar
+              </div>
+              <div style="display:flex; align-items:baseline; gap:10px; margin:6px 0;">
+                <div class="hero-ayam-count" style="color:#FFEDD5;">${ayamBakar.stok_saat_ini}</div>
+                <div style="font-size:15px; color:rgba(254,215,170,0.88);">potong siap jual</div>
+              </div>
+              <div style="font-size:12.5px; color:rgba(254,215,170,0.78);">
+                Awal: <b class="mono">${ayamBakar.stok_awal_hari}</b> &bull;
+                Masuk: <b class="mono">+${ayamBakar.masuk_hari}</b> &bull;
+                Keluar: <b class="mono">-${ayamBakar.keluar_hari}</b> &bull;
+                Min: <b class="mono">${ayamBakar.min_alert}</b>
+              </div>
             </div>
-            <div style="font-size:13px; color:rgba(255,255,255,0.72);">
-              Awal hari: <b class="mono">${ayam.stok_awal_hari}</b> &bull;
-              Masuk: <b class="mono">+${ayam.masuk_hari}</b> &bull;
-              Terjual/Keluar: <b class="mono">-${ayam.keluar_hari}</b> &bull;
-              Alert min: <b class="mono">${ayam.min_alert}</b>
+            ${owner ? `
+            <div>
+              <div style="font-size:11px; color:rgba(254,215,170,0.78); margin-bottom:7px;">Tambah Batch Ayam Bakar Baru:</div>
+              <div class="quick-adjust-group">
+                <button type="button" class="btn-quick-stock" data-quick-bakar="5">+5</button>
+                <button type="button" class="btn-quick-stock" data-quick-bakar="10">+10</button>
+                <button type="button" class="btn-quick-stock" data-quick-bakar="20">+20</button>
+                <button type="button" class="btn-quick-stock" data-quick-bakar="-1">-1</button>
+                <button type="button" class="btn-quick-stock" id="btn-opname-bakar" style="background:rgba(255,255,255,0.2);">Atur Manual</button>
+              </div>
+            </div>` : ''}
+          </div>
+        ` : ''}
+      </div>
+
+      ${owner ? `
+        <div class="card card-pad" style="margin-bottom:22px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+            <div>
+              <h3 style="margin:0; font-size:15.5px;">Stock Opname Fisik (Deteksi Ayam Hilang)</h3>
+              <div style="font-size:12px; color:var(--ink-500);">Masukkan jumlah fisik ayam di etalase untuk membandingkan dengan sistem &amp; mencatat selisih ke Audit Log.</div>
             </div>
           </div>
-          <div>
-            <div style="font-size:11.5px; color:rgba(255,255,255,0.7); margin-bottom:8px;">Tambah Cepat (Batch Goreng Baru):</div>
-            <div class="quick-adjust-group">
-              <button type="button" class="btn-quick-stock" data-quick-ayam="5">+5</button>
-              <button type="button" class="btn-quick-stock" data-quick-ayam="10">+10</button>
-              <button type="button" class="btn-quick-stock" data-quick-ayam="20">+20</button>
-              <button type="button" class="btn-quick-stock" data-quick-ayam="-1">-1</button>
-              <button type="button" class="btn-quick-stock" id="btn-opname-ayam" style="background:rgba(255,255,255,0.2);">Atur Manual</button>
+          <div class="form-grid-2" style="margin-bottom:10px;">
+            <div class="field" style="margin-bottom:0;">
+              <label>Fisik Ayam Geprek (Ptg)</label>
+              <input id="opn-geprek" class="input mono" type="number" min="0" value="${ayam ? ayam.stok_saat_ini : 0}" />
             </div>
+            <div class="field" style="margin-bottom:0;">
+              <label>Fisik Ayam Bakar (Ptg)</label>
+              <input id="opn-bakar" class="input mono" type="number" min="0" value="${ayamBakar ? ayamBakar.stok_saat_ini : 0}" />
+            </div>
+          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+            <input id="opn-note" class="input" style="flex:1; min-width:200px;" placeholder="Catatan opname (misal: Cek fisik malam hari)" />
+            <button type="button" id="btn-save-opname" class="btn btn-dark">Simpan Hasil Stock Opname</button>
           </div>
         </div>
-      ` : ''}
+      ` : `
+        <div class="card card-pad" style="margin-bottom:22px;">
+          <h3 style="margin:0 0 4px; font-size:15.5px;">Kirim Laporan Stok ke Owner</h3>
+          <div style="font-size:12px; color:var(--ink-500); margin-bottom:12px;">Demi keamanan anti-selisih, perubahan stok hanya dilakukan oleh Owner. Laporkan stok masak baru / habis / rusak melalui form ini agar langsung masuk ke Telegram Owner.</div>
+          <div class="form-grid-2">
+            <div class="field">
+              <label>Jenis Ayam / Item</label>
+              <select id="rep-stk-item" class="select">
+                <option value="Ayam Geprek">Ayam Geprek (Bumbu Crispy)</option>
+                <option value="Ayam Bakar">Ayam Bakar (Bumbu Ungkep)</option>
+                <option value="Minuman Saset">Minuman Saset / Botol</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Jenis Laporan</label>
+              <select id="rep-stk-type" class="select">
+                <option value="Masak Baru (Minta Tambah)">Masak Baru (Minta Tambah)</option>
+                <option value="Stok Hampir Habis">Stok Hampir Habis</option>
+                <option value="Ayam Rusak / Jatuh">Ayam Rusak / Jatuh</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-grid-2">
+            <div class="field">
+              <label>Jumlah (Potong / Saset)</label>
+              <input id="rep-stk-qty" class="input mono" type="number" min="1" value="10" />
+            </div>
+            <div class="field">
+              <label>Keterangan</label>
+              <input id="rep-stk-note" class="input" placeholder="Contoh: Kloter 2 baru matang" />
+            </div>
+          </div>
+          <button type="button" id="btn-submit-stock-report" class="btn btn-primary">Kirim Laporan ke Owner</button>
+        </div>
+      `}
 
       <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px;">
         <h2 class="serif" style="margin:0; font-size:20px;">Stok Minuman Saset &amp; Produk Lain</h2>
+        ${owner ? `
         <div style="display:flex; gap:8px;">
           <button type="button" id="btn-reset-daily-stock" class="btn btn-outline btn-sm">Reset Counter Harian</button>
           <button type="button" id="btn-add-stock-item" class="btn btn-primary btn-sm">+ Tambah Item Stok</button>
-        </div>
+        </div>` : `<span class="badge badge-amber">Mode Kasir: pantau sisa stok (ubah stok khusus Owner)</span>`}
       </div>
 
       <div class="stock-grid" style="margin-bottom:24px;">
@@ -1027,11 +1354,12 @@
                 </div>
                 <div class="mono" style="font-size:12px; color:var(--ink-500);">Keluar: ${s.keluar_hari}</div>
               </div>
+              ${owner ? `
               <div style="display:flex; gap:6px;">
                 <button type="button" class="btn btn-outline btn-sm" style="flex:1;" data-quick-stok="${esc(s.id_stok)}" data-delta="10">+10</button>
                 <button type="button" class="btn btn-outline btn-sm" style="flex:1;" data-quick-stok="${esc(s.id_stok)}" data-delta="24">+24</button>
                 <button type="button" class="btn btn-primary btn-sm" style="flex:1.2;" data-edit-stok="${esc(s.id_stok)}">Sesuaikan</button>
-              </div>
+              </div>` : ''}
             </div>
           `;
         }).join('')}
@@ -1072,6 +1400,13 @@
     const opnameBtn = document.getElementById('btn-opname-ayam');
     if (opnameBtn && ayam) opnameBtn.onclick = () => openAdjustStockModal(ayam);
 
+    container.querySelectorAll('[data-quick-bakar]').forEach(btn => {
+      btn.onclick = () => quickAdjustStock('STK-AYAM-BAKAR-01', Number(btn.dataset.quickBakar), 'Batch ayam bakar dari Web');
+    });
+
+    const opnameBakarBtn = document.getElementById('btn-opname-bakar');
+    if (opnameBakarBtn && ayamBakar) opnameBakarBtn.onclick = () => openAdjustStockModal(ayamBakar);
+
     container.querySelectorAll('[data-quick-stok]').forEach(btn => {
       btn.onclick = () => quickAdjustStock(btn.dataset.quickStok, Number(btn.dataset.delta), 'Restock cepat');
     });
@@ -1083,8 +1418,55 @@
       };
     });
 
-    document.getElementById('btn-add-stock-item').onclick = openNewStockItemModal;
-    document.getElementById('btn-reset-daily-stock').onclick = async () => {
+    const btnSaveOpn = document.getElementById('btn-save-opname');
+    if (btnSaveOpn) {
+      btnSaveOpn.onclick = async () => {
+        if (!confirm('Simpan hasil Stock Opname fisik? Stok sistem akan disesuaikan dengan jumlah fisik dan selisih akan dicatat di Audit Log.')) return;
+        btnSaveOpn.disabled = true;
+        btnSaveOpn.textContent = 'Menyimpan...';
+        try {
+          const res = await window.GeprekAPI.call('stock_opname', {
+            fisik_geprek: Number(document.getElementById('opn-geprek').value) || 0,
+            fisik_bakar: Number(document.getElementById('opn-bakar').value) || 0,
+            catatan: document.getElementById('opn-note').value.trim()
+          });
+          toast(res.message || 'Stock Opname tersimpan!', 'success');
+          loadBootstrap(false, true);
+        } catch (err) {
+          toast(err.message, 'error');
+          btnSaveOpn.disabled = false;
+          btnSaveOpn.textContent = 'Simpan Hasil Stock Opname';
+        }
+      };
+    }
+
+    const btnRepStk = document.getElementById('btn-submit-stock-report');
+    if (btnRepStk) {
+      btnRepStk.onclick = async () => {
+        btnRepStk.disabled = true;
+        btnRepStk.textContent = 'Mengirim...';
+        try {
+          const res = await window.GeprekAPI.call('report_stock_issue', {
+            jenis_ayam: document.getElementById('rep-stk-item').value,
+            jenis_laporan: document.getElementById('rep-stk-type').value,
+            jumlah: Number(document.getElementById('rep-stk-qty').value) || 0,
+            keterangan: document.getElementById('rep-stk-note').value.trim()
+          });
+          toast(res.message || 'Laporan stok terkirim ke Owner!', 'success');
+          document.getElementById('rep-stk-note').value = '';
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          btnRepStk.disabled = false;
+          btnRepStk.textContent = 'Kirim Laporan ke Owner';
+        }
+      };
+    }
+
+    const btnAddStok = document.getElementById('btn-add-stock-item');
+    if (btnAddStok) btnAddStok.onclick = openNewStockItemModal;
+    const btnResetDaily = document.getElementById('btn-reset-daily-stock');
+    if (btnResetDaily) btnResetDaily.onclick = async () => {
       if (!confirm('Reset counter masuk/keluar hari ini untuk buka shift baru? Sisa stok saat ini tetap dipertahankan.')) return;
       try {
         await window.GeprekAPI.call('reset_daily_stock');
@@ -1118,9 +1500,9 @@
           <label>Mode Penyesuaian</label>
           <select id="adj-mode" class="select">
             <option value="add">Tambah Stok (+)</option>
-            <option value="sub">Kurangi Stok (-)</option>
-            <option value="set">Stok Opname (Atur Sisa Aktual)</option>
+            ${isOwner() ? '<option value="sub">Kurangi Stok (-)</option><option value="set">Stok Opname (Atur Sisa Aktual)</option>' : ''}
           </select>
+          ${!isOwner() ? '<p style="font-size:11.5px; color:var(--amber-700); margin:6px 0 0;">Demi keamanan anti-selisih, akun Kasir hanya dapat menambah stok. Setiap penambahan otomatis tercatat &amp; dilaporkan ke Telegram Owner.</p>' : ''}
         </div>
         <div class="field">
           <label>Jumlah (${esc(s.satuan)})</label>
@@ -1239,7 +1621,7 @@
                 </div>
                 <div style="display:flex; gap:6px; flex-shrink:0;">
                   ${b.status === 'PERLU_BELI' ? `<button type="button" class="btn btn-success btn-sm" data-complete-shop="${esc(b.id_belanja)}">Tandai Dibeli</button>` : ''}
-                  <button type="button" class="btn btn-danger-soft btn-sm" data-del-shop="${esc(b.id_belanja)}">Hapus</button>
+                  ${isOwner() ? `<button type="button" class="btn btn-danger-soft btn-sm" data-del-shop="${esc(b.id_belanja)}">Hapus</button>` : ''}
                 </div>
               </div>
             `).join('')}
@@ -1389,11 +1771,23 @@
         <button type="button" id="btn-add-finance" class="btn btn-primary btn-sm">+ Catat Modal / Biaya Operasional</button>
       </div>
 
+      ${(() => {
+        const pv = (r.pending_void_count || 0);
+        const fa = (state.auditLogs || []).filter(a => String(a.event) === 'FRAUD_ALERT' || String(a.status) === 'BLOCKED').length;
+        if (pv === 0 && fa === 0) return '';
+        return `<div class="shift-banner locked" style="margin-bottom:16px;">
+          <div>
+            <b>⚠️ Pantauan Anti-Fraud &amp; Void:</b> ${pv} permintaan void menunggu persetujuan &bull; ${fa} catatan alert keamanan/selisih.
+          </div>
+          <button type="button" id="btn-goto-audit" class="btn btn-primary btn-sm">Buka Void &amp; Audit Log</button>
+        </div>`;
+      })()}
+
       <div class="kpi-grid">
         <div class="kpi-card">
           <div class="kpi-label">Omzet Penjualan</div>
           <div class="kpi-value">${rp(r.omzet)}</div>
-          <div class="kpi-meta">${r.jumlah_transaksi} struk &bull; ${r.total_ayam_terjual} ptg ayam</div>
+          <div class="kpi-meta">${r.jumlah_transaksi} struk &bull; Geprek: <b>${r.terjual_geprek || 0}</b> vs Bakar: <b>${r.terjual_bakar || 0}</b> ptg</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Total Belanja &amp; Ops</div>
@@ -1484,6 +1878,8 @@
       };
     });
 
+    const btnGotoAudit = document.getElementById('btn-goto-audit');
+    if (btnGotoAudit) btnGotoAudit.onclick = () => switchTab('audit');
     document.getElementById('btn-add-finance').onclick = openAddFinanceModal;
   }
 
@@ -1567,7 +1963,7 @@
     container.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px;">
         <input id="trx-search" class="input" style="max-width:300px;" type="search" placeholder="Cari nomor struk atau menu..." value="${esc(state.trxSearch)}" />
-        <span style="font-size:12.5px; color:var(--ink-500);">Menampilkan ${list.length} transaksi terakhir</span>
+        <span style="font-size:12.5px; color:var(--ink-500);">Menampilkan ${list.length} transaksi${isOwner() ? ' terakhir' : ' hari ini (Mode Kasir)'}</span>
       </div>
       <div class="card">
         <div class="table-wrap">
@@ -1583,10 +1979,12 @@
                   <td style="max-width:280px;">${esc(t.items_ringkas)}</td>
                   <td><span class="badge badge-neutral">${esc(t.metode_bayar)}</span></td>
                   <td class="text-right mono" style="font-weight:700;">${rp(t.total_bayar)}</td>
-                  <td><span class="badge ${t.status === 'LUNAS' ? 'badge-green' : 'badge-crimson'}">${esc(t.status)}</span></td>
+                  <td><span class="badge ${t.status === 'LUNAS' ? 'badge-green' : (t.status === 'PENDING_VOID' ? 'badge-amber' : 'badge-crimson')}">${esc(t.status)}</span></td>
                   <td class="text-right" style="white-space:nowrap;">
                     <button type="button" class="btn btn-outline btn-sm" data-reprint="${esc(t.id_transaksi)}">Struk</button>
-                    ${t.status === 'LUNAS' ? `<button type="button" class="btn btn-danger-soft btn-sm" data-void="${esc(t.id_transaksi)}">Void</button>` : ''}
+                    ${(t.status === 'LUNAS' && isOwner()) ? `<button type="button" class="btn btn-danger-soft btn-sm" data-void="${esc(t.id_transaksi)}">Void</button>` : ''}
+                    ${(t.status === 'LUNAS' && !isOwner()) ? `<button type="button" class="btn btn-danger-soft btn-sm" data-req-void="${esc(t.id_transaksi)}">Ajukan Void</button>` : ''}
+                    ${(t.status === 'PENDING_VOID' && isOwner()) ? `<button type="button" class="btn btn-primary btn-sm" data-review-void="${esc(t.id_transaksi)}">Review</button>` : ''}
                   </td>
                 </tr>
               `).join('') || '<tr><td colspan="7" style="text-align:center; color:var(--ink-400);">Belum ada riwayat transaksi.</td></tr>'}
@@ -1609,8 +2007,27 @@
     container.querySelectorAll('[data-reprint]').forEach(btn => {
       btn.onclick = () => {
         const trx = state.transaksi.find(x => x.id_transaksi === btn.dataset.reprint);
-        if (trx) openReceiptModal(trx);
+        if (trx) {
+          window.GeprekAPI.call('log_reprint', { id_transaksi: trx.id_transaksi }).catch(() => {});
+          openReceiptModal(trx);
+        }
       };
+    });
+
+    container.querySelectorAll('[data-req-void]').forEach(btn => {
+      btn.onclick = async () => {
+        const reason = prompt('Alasan pengajuan VOID untuk struk ' + btn.dataset.reqVoid + ' (wajib diisi, akan dikirim ke Owner):');
+        if (!reason || !reason.trim()) return;
+        try {
+          const res = await window.GeprekAPI.call('request_void', { id_transaksi: btn.dataset.reqVoid, alasan: reason.trim() });
+          toast(res.message || 'Permintaan void dikirim ke Owner.', 'success');
+          loadBootstrap(false, true);
+        } catch (err) { toast(err.message, 'error'); }
+      };
+    });
+
+    container.querySelectorAll('[data-review-void]').forEach(btn => {
+      btn.onclick = () => switchTab('audit');
     });
 
     container.querySelectorAll('[data-void]').forEach(btn => {
@@ -1620,6 +2037,139 @@
         try {
           await window.GeprekAPI.call('void_sale', { id_transaksi: btn.dataset.void, alasan: reason || 'Batal pesanan' });
           toast('Transaksi dibatalkan & stok dikembalikan.', 'success');
+          loadBootstrap(false, true);
+        } catch (err) { toast(err.message, 'error'); }
+      };
+    });
+  }
+
+  /* ========================================================================
+   * TAB: VOID APPROVAL, RIWAYAT BLIND CLOSING & AUDIT LOG ANTI-FRAUD (OWNER)
+   * ======================================================================== */
+
+  function renderAuditTab(container) {
+    const pendingVoids = state.transaksi.filter(t => String(t.status) === 'PENDING_VOID');
+    const shifts = state.shifts || [];
+    const logs = state.auditLogs || [];
+
+    container.innerHTML = `
+      <div class="card" style="margin-bottom:20px;">
+        <div class="card-header">
+          <div>
+            <h3>Permintaan Void Menunggu Persetujuan (${pendingVoids.length})</h3>
+            <div style="font-size:12px; color:var(--ink-500);">Kasir tidak dapat menghapus transaksi sendiri. Setujui untuk membatalkan &amp; mengembalikan stok, atau Tolak jika tidak valid.</div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>No. Struk</th><th>Waktu</th><th>Kasir</th><th>Pesanan &amp; Alasan</th><th class="text-right">Total</th><th class="text-right">Keputusan Owner</th></tr>
+            </thead>
+            <tbody>
+              ${pendingVoids.map(t => `
+                <tr>
+                  <td class="mono" style="font-weight:700; font-size:12px;">${esc(t.id_transaksi)}</td>
+                  <td class="mono" style="font-size:12px;">${esc(t.tanggal)} ${esc(t.waktu)}</td>
+                  <td><b>${esc(t.kasir)}</b></td>
+                  <td>
+                    <div>${esc(t.items_ringkas)}</div>
+                    <div style="font-size:12px; color:var(--crimson-700); margin-top:2px;">${esc(t.catatan || '')}</div>
+                  </td>
+                  <td class="text-right mono" style="font-weight:700;">${rp(t.total_bayar)}</td>
+                  <td class="text-right" style="white-space:nowrap;">
+                    <button type="button" class="btn btn-primary btn-sm" data-approve-void="${esc(t.id_transaksi)}">Setujui Void</button>
+                    <button type="button" class="btn btn-outline btn-sm" data-reject-void="${esc(t.id_transaksi)}">Tolak</button>
+                  </td>
+                </tr>
+              `).join('') || '<tr><td colspan="6" style="text-align:center; color:var(--ink-400); padding:22px;">Tidak ada permintaan void yang menunggu persetujuan.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:20px;">
+        <div class="card-header">
+          <div>
+            <h3>Riwayat Shift &amp; Blind Closing (${shifts.length})</h3>
+            <div style="font-size:12px; color:var(--ink-500);">Perbandingan otomatis antara hitungan fisik kasir vs ekspektasi sistem (kas, ayam geprek &amp; ayam bakar).</div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Shift &amp; Kasir</th><th>Status</th><th class="text-right">Modal Awal</th><th class="text-right">Tunai Sistem / Fisik</th><th class="text-right">Selisih Kas</th><th class="text-right">Selisih Ayam (G / B)</th></tr>
+            </thead>
+            <tbody>
+              ${shifts.map(s => {
+                const sk = Number(s.selisih_kas) || 0;
+                const sg = Number(s.selisih_geprek) || 0;
+                const sb = Number(s.selisih_bakar) || 0;
+                const expCash = (Number(s.modal_awal) || 0) + (Number(s.sistem_tunai) || 0);
+                return `
+                  <tr>
+                    <td>
+                      <div class="mono" style="font-size:12px; font-weight:700;">${esc(s.id_shift)}</div>
+                      <div style="font-size:12.5px;"><b>${esc(s.nama_kasir)}</b> &bull; ${esc(String(s.waktu_buka || '').replace('T', ' ').slice(0, 16))}</div>
+                      ${s.catatan ? `<div style="font-size:11.5px; color:var(--ink-500);">${esc(s.catatan)}</div>` : ''}
+                    </td>
+                    <td><span class="badge ${s.status === 'AKTIF' ? 'badge-green' : 'badge-neutral'}">${esc(s.status)}</span></td>
+                    <td class="text-right mono">${rp(s.modal_awal)}</td>
+                    <td class="text-right mono">${s.status === 'AKTIF' ? '-' : `${rp(expCash)} / ${rp(s.fisik_tunai)}`}</td>
+                    <td class="text-right mono" style="font-weight:700; color:${sk === 0 ? 'var(--emerald-700)' : 'var(--crimson-700)'};">${s.status === 'AKTIF' ? '-' : (sk > 0 ? '+' : '') + rp(sk)}</td>
+                    <td class="text-right mono" style="font-weight:700; color:${(sg === 0 && sb === 0) ? 'var(--emerald-700)' : 'var(--crimson-700)'};">${s.status === 'AKTIF' ? '-' : `${sg >= 0 ? '+' : ''}${sg} / ${sb >= 0 ? '+' : ''}${sb}`}</td>
+                  </tr>
+                `;
+              }).join('') || '<tr><td colspan="6" style="text-align:center; color:var(--ink-400); padding:22px;">Belum ada riwayat shift kasir.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>Audit Log Anti-Fraud &amp; Aktivitas Sistem (${logs.length})</h3>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Waktu</th><th>Event</th><th>Aktor</th><th>Status</th><th>Detail</th></tr>
+            </thead>
+            <tbody>
+              ${logs.map(l => {
+                const isAlert = /FRAUD|FORBIDDEN|BLOCKED|SELISIH|VOID_REQUEST/i.test(String(l.event) + ' ' + String(l.status));
+                return `
+                  <tr>
+                    <td class="mono" style="font-size:11.5px; white-space:nowrap;">${esc(String(l.timestamp || '').replace('T', ' ').slice(0, 19))}</td>
+                    <td><span class="badge ${isAlert ? 'badge-crimson' : 'badge-neutral'}">${esc(l.event)}</span></td>
+                    <td><b>${esc(l.actor)}</b></td>
+                    <td><span class="badge ${isAlert ? 'badge-amber' : 'badge-green'}">${esc(l.status)}</span></td>
+                    <td style="font-size:12.5px; color:var(--ink-600);">${esc(l.detail)}</td>
+                  </tr>
+                `;
+              }).join('') || '<tr><td colspan="5" style="text-align:center; color:var(--ink-400); padding:22px;">Belum ada catatan audit.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    container.querySelectorAll('[data-approve-void]').forEach(btn => {
+      btn.onclick = async () => {
+        if (!confirm('Setujui pembatalan (VOID) untuk struk ' + btn.dataset.approveVoid + '? Stok ayam & minuman akan otomatis dikembalikan.')) return;
+        try {
+          await window.GeprekAPI.call('approve_void', { id_transaksi: btn.dataset.approveVoid, alasan: 'Disetujui Owner' });
+          toast('Void disetujui & stok dikembalikan.', 'success');
+          loadBootstrap(false, true);
+        } catch (err) { toast(err.message, 'error'); }
+      };
+    });
+
+    container.querySelectorAll('[data-reject-void]').forEach(btn => {
+      btn.onclick = async () => {
+        if (!confirm('Tolak permintaan void untuk struk ' + btn.dataset.rejectVoid + '? Transaksi akan kembali berstatus LUNAS.')) return;
+        try {
+          await window.GeprekAPI.call('reject_void', { id_transaksi: btn.dataset.rejectVoid });
+          toast('Permintaan void ditolak.', 'info');
           loadBootstrap(false, true);
         } catch (err) { toast(err.message, 'error'); }
       };
@@ -1717,6 +2267,86 @@
             </p>
             <button type="button" id="btn-revoke-all" class="btn btn-danger-soft">Keluarkan Semua Perangkat</button>
           </div>
+        </div>
+      </div>
+
+      <!-- Pengaturan Notifikasi & Allowed User IDs Telegram -->
+      ${(() => {
+        const tg = state.telegramSettings || { has_bot_token: false, alert_fraud: true, alert_shift: true, allowed_users: [] };
+        return `
+        <div class="card card-pad" style="margin-bottom:20px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+            <div>
+              <h3 style="margin:0; font-size:16px;">Notifikasi Bot Telegram &amp; Allowed User IDs</h3>
+              <div style="font-size:12px; color:var(--ink-500);">Kelola penerima struk, OTP 2FA, dan alert anti-fraud langsung dari Dashboard Owner (Token Bot tetap aman di ScriptProperties).</div>
+            </div>
+            <span class="badge ${tg.has_bot_token ? 'badge-green' : 'badge-amber'}">${tg.has_bot_token ? 'Bot Token Terpasang' : 'Bot Token Belum Diset'}</span>
+          </div>
+
+          <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:14px;">
+            <label style="display:inline-flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
+              <input type="checkbox" id="tg-alert-fraud" ${tg.alert_fraud !== false ? 'checked' : ''} />
+              Kirim otomatis ke Telegram saat terdeteksi selisih kas / stok (Fraud Alert)
+            </label>
+            <label style="display:inline-flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
+              <input type="checkbox" id="tg-alert-shift" ${tg.alert_shift !== false ? 'checked' : ''} />
+              Kirim otomatis laporan Tutup Shift (Blind Closing) ke Telegram
+            </label>
+          </div>
+
+          <div style="font-weight:700; font-size:13px; margin-bottom:8px;">Daftar Allowed User IDs Telegram (${(tg.allowed_users || []).length})</div>
+          <div id="tg-users-list" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
+            ${(tg.allowed_users || []).map((u, idx) => `
+              <div class="tg-user-row">
+                <div>
+                  <b class="mono" style="font-size:13px;">${esc(u.id)}</b>
+                  <span style="font-size:12.5px; color:var(--ink-500); margin-left:8px;">${esc(u.label)}</span>
+                </div>
+                <button type="button" class="btn btn-danger-soft btn-sm" data-del-tg-id="${idx}">Hapus</button>
+              </div>
+            `).join('') || '<div style="font-size:12.5px; color:var(--ink-400);">Belum ada User ID terdaftar.</div>'}
+          </div>
+
+          <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+            <input id="tg-new-id" class="input mono" style="flex:1; min-width:150px;" placeholder="User ID Telegram (angka)" />
+            <input id="tg-new-label" class="input" style="flex:1; min-width:150px;" placeholder="Label (misal: Owner / Manajer)" />
+            <button type="button" id="btn-add-tg-id" class="btn btn-outline">+ Tambah ID</button>
+          </div>
+
+          <button type="button" id="btn-save-tg-settings" class="btn btn-primary">Simpan Pengaturan Telegram</button>
+        </div>`;
+      })()}
+
+      <!-- Kelola User & Karyawan (Anti-Fraud) -->
+      <div class="card" style="margin-bottom:20px;">
+        <div class="card-header">
+          <div>
+            <h3>Kelola User &amp; Karyawan (${(state.users || []).length})</h3>
+            <div style="font-size:12px; color:var(--ink-500); margin-top:2px;">Akun <b>KASIR</b> hanya bisa transaksi, tambah stok, belanja &amp; cetak struk (tidak bisa void, diskon, kurangi stok, edit menu, atau lihat laba). OTP login karyawan selalu dikirim ke Telegram Owner.</div>
+          </div>
+          <button type="button" id="btn-add-user" class="btn btn-primary btn-sm" style="flex-shrink:0;">+ Tambah Karyawan</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Nama Lengkap</th><th>Username</th><th>Role</th><th>Telegram Chat ID</th><th>Status</th><th class="text-right">Aksi</th></tr>
+            </thead>
+            <tbody>
+              ${(state.users || []).map(u => `
+                <tr>
+                  <td><b>${esc(u.nama_lengkap)}</b></td>
+                  <td class="mono">${esc(u.username)}</td>
+                  <td><span class="badge ${u.role === 'OWNER' ? 'badge-crimson' : 'badge-amber'}">${esc(u.role)}</span></td>
+                  <td class="mono" style="font-size:12px; color:var(--ink-500);">${esc(u.telegram_chat_id || 'OTP ke Owner')}</td>
+                  <td><span class="badge ${u.aktif !== 'TIDAK' ? 'badge-green' : 'badge-neutral'}">${u.aktif !== 'TIDAK' ? 'Aktif' : 'Nonaktif'}</span></td>
+                  <td class="text-right" style="white-space:nowrap;">
+                    <button type="button" class="btn btn-outline btn-sm" data-edit-user="${esc(u.username)}">Edit</button>
+                    <button type="button" class="btn btn-danger-soft btn-sm" data-del-user="${esc(u.username)}">Hapus</button>
+                  </td>
+                </tr>
+              `).join('') || '<tr><td colspan="6" style="text-align:center; color:var(--ink-400); padding:20px;">Belum ada akun karyawan. Klik "+ Tambah Karyawan" untuk membuat akses kasir.</td></tr>'}
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -1890,6 +2520,78 @@
       };
     });
 
+    const btnAddTgId = document.getElementById('btn-add-tg-id');
+    if (btnAddTgId) {
+      btnAddTgId.onclick = () => {
+        const newId = document.getElementById('tg-new-id').value.replace(/[^0-9-]/g, '').trim();
+        const newLbl = document.getElementById('tg-new-label').value.trim() || 'Admin Telegram';
+        if (!newId) { toast('Masukkan User ID Telegram (angka).', 'error'); return; }
+        if (!state.telegramSettings) state.telegramSettings = { has_bot_token: true, alert_fraud: true, alert_shift: true, allowed_users: [] };
+        state.telegramSettings.allowed_users = state.telegramSettings.allowed_users || [];
+        if (state.telegramSettings.allowed_users.some(x => x.id === newId)) {
+          toast('User ID sudah ada di daftar.', 'error');
+          return;
+        }
+        state.telegramSettings.allowed_users.push({ id: newId, label: newLbl });
+        renderPengaturanTab(container);
+      };
+    }
+
+    container.querySelectorAll('[data-del-tg-id]').forEach(btn => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.delTgId);
+        if (state.telegramSettings && Array.isArray(state.telegramSettings.allowed_users)) {
+          state.telegramSettings.allowed_users.splice(idx, 1);
+          renderPengaturanTab(container);
+        }
+      };
+    });
+
+    const btnSaveTg = document.getElementById('btn-save-tg-settings');
+    if (btnSaveTg) {
+      btnSaveTg.onclick = async () => {
+        btnSaveTg.disabled = true;
+        btnSaveTg.textContent = 'Menyimpan...';
+        try {
+          const res = await window.GeprekAPI.call('save_telegram_settings', {
+            alert_fraud: document.getElementById('tg-alert-fraud').checked,
+            alert_shift: document.getElementById('tg-alert-shift').checked,
+            allowed_users: (state.telegramSettings && state.telegramSettings.allowed_users) || []
+          });
+          if (res.settings) state.telegramSettings = res.settings;
+          toast(res.message || 'Pengaturan Telegram tersimpan!', 'success');
+          renderPengaturanTab(container);
+        } catch (err) {
+          toast(err.message, 'error');
+          btnSaveTg.disabled = false;
+          btnSaveTg.textContent = 'Simpan Pengaturan Telegram';
+        }
+      };
+    }
+
+    const btnAddUser = document.getElementById('btn-add-user');
+    if (btnAddUser) btnAddUser.onclick = () => openUserFormModal(null);
+
+    container.querySelectorAll('[data-edit-user]').forEach(btn => {
+      btn.onclick = () => {
+        const u = (state.users || []).find(x => x.username === btn.dataset.editUser);
+        if (u) openUserFormModal(u);
+      };
+    });
+
+    container.querySelectorAll('[data-del-user]').forEach(btn => {
+      btn.onclick = async () => {
+        const uname = btn.dataset.delUser;
+        if (!confirm('Hapus akun karyawan "' + uname + '"? Demi keamanan, seluruh sesi aktif akan dicabut agar karyawan langsung keluar.')) return;
+        try {
+          await window.GeprekAPI.call('delete_user', { username: uname });
+          toast('Akun "' + uname + '" dihapus & semua sesi dicabut.', 'success');
+          window.GeprekAPI.clearSession();
+          showAuthView();
+        } catch (err) { toast(err.message, 'error'); }
+      };
+    });
+
     const btnAddCat = document.getElementById('btn-add-cat');
     if (btnAddCat) btnAddCat.onclick = () => openCategoryModal(null);
 
@@ -1939,6 +2641,76 @@
         } catch (err) { toast(err.message, 'error'); loadBootstrap(false, true); }
       };
     });
+  }
+
+  function openUserFormModal(u) {
+    const isEdit = !!u;
+    openModal(
+      isEdit ? 'Edit Akun Karyawan: ' + u.username : 'Tambah Akun Karyawan Baru',
+      `
+        <div class="form-grid-2">
+          <div class="field">
+            <label>Username Login</label>
+            <input id="uf-user" class="input mono" value="${esc(u ? u.username : '')}" placeholder="kasir1" ${isEdit ? 'readonly style="background:var(--surface-alt);"' : ''} />
+          </div>
+          <div class="field">
+            <label>Role / Hak Akses</label>
+            <select id="uf-role" class="select">
+              <option value="KASIR" ${!u || u.role === 'KASIR' ? 'selected' : ''}>KASIR (Terbatas &amp; Anti-Fraud)</option>
+              <option value="OWNER" ${u && u.role === 'OWNER' ? 'selected' : ''}>OWNER (Akses Penuh)</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label>Nama Lengkap Karyawan</label>
+          <input id="uf-nama" class="input" value="${esc(u ? u.nama_lengkap : '')}" placeholder="Contoh: Budi Santoso" />
+        </div>
+        <div class="field">
+          <label>${isEdit ? 'Kata Sandi Baru (kosongkan jika tidak diganti)' : 'Kata Sandi Awal (min. 6 karakter)'}</label>
+          <input id="uf-pw" class="input" type="password" placeholder="${isEdit ? 'Biarkan kosong jika tetap' : 'Minimal 6 karakter'}" />
+        </div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label>Telegram Chat ID Karyawan (Opsional)</label>
+            <input id="uf-tg" class="input mono" value="${esc(u ? (u.telegram_chat_id || '') : '')}" placeholder="Kosongkan = OTP hanya ke Owner" />
+          </div>
+          <div class="field">
+            <label>Status Akun</label>
+            <select id="uf-aktif" class="select">
+              <option value="YA" ${!u || u.aktif !== 'TIDAK' ? 'selected' : ''}>Aktif</option>
+              <option value="TIDAK" ${u && u.aktif === 'TIDAK' ? 'selected' : ''}>Nonaktif (Blokir Login)</option>
+            </select>
+          </div>
+        </div>
+        <p style="font-size:12px; color:var(--ink-500); margin:4px 0 0;">
+          Setiap login karyawan selalu mengirim notifikasi &amp; kode 2FA OTP ke Telegram Owner sehingga Anda bisa memantau siapa yang login dan kapan.
+        </p>
+      `,
+      `<button type="button" class="btn btn-primary" id="btn-save-user-modal">Simpan Akun</button>`
+    );
+
+    document.getElementById('btn-save-user-modal').onclick = async () => {
+      const btn = document.getElementById('btn-save-user-modal');
+      btn.disabled = true;
+      btn.textContent = 'Menyimpan...';
+      try {
+        const res = await window.GeprekAPI.call('save_user', {
+          username: document.getElementById('uf-user').value.trim(),
+          nama_lengkap: document.getElementById('uf-nama').value.trim(),
+          role: document.getElementById('uf-role').value,
+          password: document.getElementById('uf-pw').value,
+          telegram_chat_id: document.getElementById('uf-tg').value.trim(),
+          aktif: document.getElementById('uf-aktif').value
+        });
+        closeModal();
+        toast(res.message || 'Akun karyawan disimpan.', 'success');
+        loadBootstrap(false, true);
+      } catch (err) {
+        toast(err.message, 'error');
+        btn.disabled = false;
+        btn.textContent = 'Simpan Akun';
+      }
+    };
   }
 
   function openCategoryModal(k) {
@@ -2001,15 +2773,16 @@
           <div class="field"><label>Estimasi HPP (Rp)</label><input id="mf-hpp" class="input mono money-input" type="text" inputmode="numeric" value="${formatDigits(m ? m.hpp_estimasi : 9000)}" /></div>
         </div>
         <div class="form-grid-2">
-          <div class="field"><label>Potong Ayam Terpakai</label><input id="mf-ayam" class="input mono" type="number" min="0" value="${m ? m.potong_ayam_terpakai : 1}" /></div>
+          <div class="field"><label>Potong Ayam Geprek</label><input id="mf-ayam" class="input mono" type="number" min="0" value="${m ? m.potong_ayam_terpakai : 1}" /></div>
           <div class="field">
-            <label>Link Stok Minuman Saset</label>
+            <label>Link Stok (Ayam Bakar / Minuman)</label>
             <select id="mf-link" class="select">
               <option value="">-- Tidak ada --</option>
               ${minStoks.map(s => `<option value="${esc(s.id_stok)}" ${m && m.link_stok_id === s.id_stok ? 'selected' : ''}>${esc(s.nama_item)}</option>`).join('')}
             </select>
           </div>
         </div>
+        <p style="font-size:11.5px; color:var(--ink-500); margin:-6px 0 8px;">Tips: Untuk menu <b>Ayam Bakar</b>, isi Potong Ayam Geprek = <code>0</code> lalu pilih <b>Ayam Bakar Siap Jual</b> pada Link Stok.</p>
       `,
       `<button type="button" class="btn btn-primary" id="btn-save-mf">Simpan Menu</button>`
     );

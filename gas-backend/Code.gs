@@ -7,7 +7,7 @@
  * ============================================================================
  */
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.5.0';
 const TIMEZONE = 'Asia/Jakarta';
 const HASH_ITERATIONS = 600;
 const OTP_TTL_SECONDS = 300;        // 5 menit
@@ -24,7 +24,9 @@ const SHEETS = {
   KEUANGAN: 'Keuangan_Modal',
   AUDIT: 'Audit_Keamanan',
   PROFIL: 'Profil_Usaha',
-  KATEGORI: 'Kategori_Menu'
+  KATEGORI: 'Kategori_Menu',
+  USERS: 'Users',
+  SHIFTS: 'Shift_Kasir'
 };
 
 /**
@@ -228,6 +230,7 @@ function setupDatabase_() {
       headers: ['id_stok', 'nama_item', 'tipe', 'satuan', 'stok_awal_hari', 'masuk_hari', 'keluar_hari', 'stok_saat_ini', 'min_alert', 'hpp_satuan', 'updated_at'],
       seed: [
         ['STK-AYAM-01', 'Ayam Goreng Geprek Siap Jual', 'AYAM_POTONG', 'potong', 40, 0, 0, 40, 10, 7200, nowIso_()],
+        ['STK-AYAM-BAKAR-01', 'Ayam Bakar Siap Jual', 'AYAM_BAKAR', 'potong', 25, 0, 0, 25, 8, 7800, nowIso_()],
         ['STK-MIN-01', 'Teh Celup / Teh Bubuk', 'MINUMAN_SASET', 'saset', 30, 0, 0, 30, 8, 1200, nowIso_()],
         ['STK-MIN-02', 'Nutrisari Saset', 'MINUMAN_SASET', 'saset', 24, 0, 0, 24, 6, 2000, nowIso_()],
         ['STK-MIN-03', 'Pop Ice Saset', 'MINUMAN_SASET', 'saset', 24, 0, 0, 24, 6, 2100, nowIso_()],
@@ -413,28 +416,79 @@ function handleApiRequest_(body) {
   }
 
   const user = session.username;
+  const role = session.role || 'OWNER';
+  const displayName = session.name || user;
+  const isOwner = (role === 'OWNER');
+
+  // Guard anti-fraud: blokir aksi khusus OWNER jika dipanggil oleh KASIR
+  const ownerOnlyActions = [
+    'logout_all', 'get_report', 'void_sale', 'approve_void', 'reject_void',
+    'adjust_stock', 'stock_opname', 'add_stock_item', 'reset_daily_stock',
+    'save_menu', 'delete_menu', 'remove_menu', 'save_category', 'delete_category',
+    'save_profile', 'delete_shopping', 'add_finance', 'ai_chat', 'ai_scan_image',
+    'list_users', 'save_user', 'delete_user', 'change_password',
+    'get_telegram_settings', 'save_telegram_settings'
+  ];
+  if (!isOwner && ownerOnlyActions.indexOf(action) !== -1) {
+    logAudit_('FORBIDDEN_ACTION', user, 'BLOCKED', 'Kasir mencoba aksi terlarang: ' + action);
+    notifyAdmins_('🚨 <b>PERINGATAN ANTI-FRAUD</b>\nKasir <code>' + escapeHtml_(user) + '</code> mencoba mengakses aksi khusus Owner: <code>' + escapeHtml_(action) + '</code> pada ' + nowDisplay_());
+    return { ok: false, error: 'Akses ditolak: fitur ini khusus Owner.' };
+  }
 
   switch (action) {
     case 'verify_session':
-      return { ok: true, user: { username: user, exp: session.exp } };
+      return { ok: true, user: { username: user, name: displayName, role: role, exp: session.exp } };
 
     case 'logout_all':
       return handleLogoutAll_(user);
 
     case 'bootstrap':
-      return getBootstrapData_(payload.period || 'today');
+      return getBootstrapData_(payload.period || 'today', role, user);
 
     case 'get_report':
       return { ok: true, report: buildFinancialReport_(payload.period || 'today') };
 
     case 'create_sale':
-      return withLock_(() => createSale_(payload, user));
+      return withLock_(() => createSale_(payload, displayName + (isOwner ? '' : ' (Kasir)'), role, user));
+
+    case 'open_shift':
+      return withLock_(() => openKasirShift_(payload, user, displayName));
+
+    case 'close_shift':
+      return withLock_(() => closeKasirShift_(payload, user, displayName, role));
+
+    case 'send_receipt_telegram':
+      return sendReceiptToTelegramAdmins_(payload.id_transaksi, displayName);
+
+    case 'log_reprint':
+      return logReceiptReprint_(payload.id_transaksi, user, displayName, role);
+
+    case 'request_void':
+      return withLock_(() => requestVoidSale_(payload, user, displayName));
+
+    case 'approve_void':
+      return withLock_(() => approveVoidSale_(payload, user));
+
+    case 'reject_void':
+      return withLock_(() => rejectVoidSale_(payload, user));
 
     case 'void_sale':
       return withLock_(() => voidSale_(payload, user));
 
+    case 'stock_opname':
+      return withLock_(() => performStockOpname_(payload, user));
+
+    case 'report_stock_issue':
+      return withLock_(() => submitStockReport_(payload, user, displayName));
+
+    case 'get_telegram_settings':
+      return { ok: true, settings: getTelegramSettings_() };
+
+    case 'save_telegram_settings':
+      return saveTelegramSettings_(payload, user);
+
     case 'adjust_stock':
-      return withLock_(() => adjustStock_(payload, 'WEB', user));
+      return withLock_(() => adjustStock_(payload, 'WEB', displayName, role));
 
     case 'add_stock_item':
       return withLock_(() => addStockItem_(payload, user));
@@ -444,15 +498,6 @@ function handleApiRequest_(body) {
 
     case 'save_menu':
       return withLock_(() => saveMenuItem_(payload, user));
-
-    case 'save_profile':
-      return withLock_(() => saveProfile_(payload, user));
-
-    case 'ai_chat':
-      return handleAiChatApi_(payload, user);
-
-    case 'ai_scan_image':
-      return handleAiScanImageApi_(payload, user);
 
     case 'delete_menu':
       return withLock_(() => toggleMenuStatus_(payload, user));
@@ -466,11 +511,29 @@ function handleApiRequest_(body) {
     case 'delete_category':
       return withLock_(() => deleteCategory_(payload, user));
 
+    case 'save_profile':
+      return withLock_(() => saveProfile_(payload, user));
+
+    case 'list_users':
+      return { ok: true, users: getSafeUsersList_() };
+
+    case 'save_user':
+      return withLock_(() => saveEmployeeUser_(payload, user));
+
+    case 'delete_user':
+      return withLock_(() => deleteEmployeeUser_(payload, user));
+
+    case 'ai_chat':
+      return handleAiChatApi_(payload, user);
+
+    case 'ai_scan_image':
+      return handleAiScanImageApi_(payload, user);
+
     case 'add_shopping':
-      return withLock_(() => addShoppingItem_(payload, 'WEB'));
+      return withLock_(() => addShoppingItem_(payload, isOwner ? 'WEB' : 'KASIR:' + user));
 
     case 'complete_shopping':
-      return withLock_(() => completeShoppingItem_(payload, 'WEB'));
+      return withLock_(() => completeShoppingItem_(payload, isOwner ? 'WEB' : 'KASIR:' + user));
 
     case 'delete_shopping':
       return withLock_(() => deleteShoppingItem_(payload));
@@ -502,19 +565,35 @@ function handleLoginStep1_(payload) {
     return { ok: false, error: 'Akun dikunci sementara 15 menit karena terlalu banyak percobaan gagal.' };
   }
 
-  const expectedUser = (props.getProperty('ADMIN_USERNAME') || 'owner').toLowerCase();
-  const salt = props.getProperty('ADMIN_PASSWORD_SALT') || '';
-  const expectedHash = props.getProperty('ADMIN_PASSWORD_HASH') || '';
+  // Cek akun Owner (ScriptProperties) atau akun Karyawan (Sheet Users)
+  const expectedOwner = (props.getProperty('ADMIN_USERNAME') || 'owner').toLowerCase();
+  const ownerSalt = props.getProperty('ADMIN_PASSWORD_SALT') || '';
+  const ownerHash = props.getProperty('ADMIN_PASSWORD_HASH') || '';
 
-  if (!salt || !expectedHash) {
-    return { ok: false, error: 'Sistem belum diinisialisasi. Jalankan setupInitialSystem() di Google Apps Script.' };
+  if (!ownerSalt || !ownerHash) {
+    return { ok: false, error: 'Sistem belum diinisialisasi. Jalankan setupAll() di Google Apps Script.' };
   }
 
-  const candidateHash = hashPassword_(password, salt);
-  const userMatch = safeEqual_(username, expectedUser);
-  const passMatch = safeEqual_(candidateHash, expectedHash);
+  let matchedAccount = null;
+  if (safeEqual_(username, expectedOwner)) {
+    if (safeEqual_(hashPassword_(password, ownerSalt), ownerHash)) {
+      matchedAccount = { username: expectedOwner, name: 'Owner', role: 'OWNER', telegram_chat_id: '' };
+    }
+  } else {
+    const emp = findEmployeeByUsername_(username);
+    if (emp && String(emp.aktif) !== 'TIDAK') {
+      if (safeEqual_(hashPassword_(password, emp.password_salt), emp.password_hash)) {
+        matchedAccount = {
+          username: emp.username,
+          name: emp.nama_lengkap || emp.username,
+          role: (String(emp.role || 'KASIR').toUpperCase() === 'OWNER') ? 'OWNER' : 'KASIR',
+          telegram_chat_id: String(emp.telegram_chat_id || '').trim()
+        };
+      }
+    }
+  }
 
-  if (!userMatch || !passMatch) {
+  if (!matchedAccount) {
     const newFails = failCount + 1;
     cache.put(failKey, String(newFails), LOCKOUT_SECONDS);
     logAudit_('LOGIN_STEP1', username, 'FAILED', 'Password/user salah ke-' + newFails + ' (' + deviceInfo + ')');
@@ -528,7 +607,7 @@ function handleLoginStep1_(payload) {
         'Waktu: ' + nowDisplay_()
       );
     }
-    return { ok: false, error: 'Username atau kata sandi salah.' };
+    return { ok: false, error: 'Username atau kata sandi salah (atau akun nonaktif).' };
   }
 
   // Password benar -> reset counter gagal
@@ -536,9 +615,9 @@ function handleLoginStep1_(payload) {
 
   const require2FA = (props.getProperty('REQUIRE_2FA') !== 'false');
   if (!require2FA) {
-    const token = issueSessionToken_(expectedUser);
-    logAudit_('LOGIN_DIRECT', expectedUser, 'SUCCESS', deviceInfo);
-    return { ok: true, require_2fa: false, token: token, user: { username: expectedUser } };
+    const token = issueSessionToken_(matchedAccount.username, matchedAccount.role, matchedAccount.name);
+    logAudit_('LOGIN_DIRECT', matchedAccount.username, 'SUCCESS', matchedAccount.role + ' | ' + deviceInfo);
+    return { ok: true, require_2fa: false, token: token, user: { username: matchedAccount.username, name: matchedAccount.name, role: matchedAccount.role } };
   }
 
   // Generate 6-digit OTP & Challenge ID
@@ -547,20 +626,28 @@ function handleLoginStep1_(payload) {
   const otpHash = sha256Hex_(otp + ':' + challengeId);
 
   cache.put('OTP_' + challengeId, JSON.stringify({
-    username: expectedUser,
+    username: matchedAccount.username,
+    name: matchedAccount.name,
+    role: matchedAccount.role,
     otpHash: otpHash,
     attempts: 0,
     device: deviceInfo
   }), OTP_TTL_SECONDS);
 
-  const sent = notifyAdmins_(
+  const otpMsg =
     '🔐 <b>KODE 2FA LOGIN — AYAM GEPREK RAKYAT JAMBI</b>\n\n' +
-    'Kode OTP Anda: <code>' + otp + '</code>\n' +
+    'Akun: <b>' + escapeHtml_(matchedAccount.name) + '</b> (<code>' + escapeHtml_(matchedAccount.username) + '</code> &bull; ' + matchedAccount.role + ')\n' +
+    'Kode OTP: <code>' + otp + '</code>\n' +
     'Berlaku: <b>5 menit</b> (sekali pakai)\n' +
     'Perangkat: ' + escapeHtml_(deviceInfo) + '\n' +
     'Waktu: ' + nowDisplay_() + '\n\n' +
-    '<i>Jika bukan Anda yang login, abaikan kode ini dan ketik /kunciweb untuk mengunci semua perangkat.</i>'
-  );
+    '<i>Jika bukan Anda atau bukan shift karyawan ini, abaikan kode dan ketik /kunciweb.</i>';
+
+  // OTP selalu dikirim ke Owner (dan juga ke Telegram karyawan jika didaftarkan)
+  let sent = notifyAdmins_(otpMsg);
+  if (matchedAccount.telegram_chat_id) {
+    if (sendTelegram_(matchedAccount.telegram_chat_id, otpMsg)) sent = true;
+  }
 
   if (!sent) {
     const lastErr = PropertiesService.getScriptProperties().getProperty('LAST_TG_ERROR') || '';
@@ -614,12 +701,14 @@ function handleLoginStep2_(payload) {
 
   // OTP Valid -> Hapus challenge (single-use) & terbitkan session token
   cache.remove('OTP_' + challengeId);
-  const token = issueSessionToken_(data.username);
-  logAudit_('LOGIN_STEP2', data.username, 'SUCCESS', data.device);
+  const userRole = data.role || 'OWNER';
+  const userName = data.name || data.username;
+  const token = issueSessionToken_(data.username, userRole, userName);
+  logAudit_('LOGIN_STEP2', data.username, 'SUCCESS', userRole + ' | ' + data.device);
 
   notifyAdmins_(
-    '✅ <b>Login Berhasil</b>\n' +
-    'User: <code>' + escapeHtml_(data.username) + '</code>\n' +
+    '✅ <b>Login Berhasil (' + userRole + ')</b>\n' +
+    'Nama: <b>' + escapeHtml_(userName) + '</b> (<code>' + escapeHtml_(data.username) + '</code>)\n' +
     'Perangkat: ' + escapeHtml_(data.device) + '\n' +
     'Waktu: ' + nowDisplay_()
   );
@@ -627,7 +716,7 @@ function handleLoginStep2_(payload) {
   return {
     ok: true,
     token: token,
-    user: { username: data.username }
+    user: { username: data.username, name: userName, role: userRole }
   };
 }
 
@@ -669,13 +758,15 @@ function changePassword_(payload, username) {
   return { ok: true, message: 'Kata sandi berhasil diperbarui. Silakan login ulang.' };
 }
 
-function issueSessionToken_(username) {
+function issueSessionToken_(username, role, name) {
   const props = PropertiesService.getScriptProperties();
   const secret = props.getProperty('HMAC_SECRET');
   const ver = Number(props.getProperty('SESSION_VERSION') || '1');
   const now = Date.now();
   const payloadObj = {
     u: username,
+    r: role || 'OWNER',
+    n: name || username,
     v: ver,
     iat: now,
     exp: now + SESSION_TTL_MS,
@@ -712,7 +803,7 @@ function verifySessionToken_(token) {
     if (Date.now() > obj.exp) {
       return { valid: false, reason: 'Sesi telah kedaluwarsa. Silakan login ulang.' };
     }
-    return { valid: true, username: obj.u, exp: obj.exp };
+    return { valid: true, username: obj.u, role: obj.r || 'OWNER', name: obj.n || obj.u, exp: obj.exp };
   } catch (err) {
     return { valid: false, reason: 'Payload token rusak.' };
   }
@@ -722,42 +813,70 @@ function verifySessionToken_(token) {
  * 4. BUSINESS LOGIC — BOOTSTRAP, POS KASIR, STOK, BELANJA & LABA RUGI
  * ============================================================================ */
 
-function getBootstrapData_(period) {
+function getBootstrapData_(period, role, username) {
+  const isOwner = (!role || role === 'OWNER');
   ensureMenuFotoColumn_();
   ensureCategorySheet_();
+  ensureAyamBakarStock_();
+  ensureUsersSheet_();
+  ensureShiftsSheet_();
+
   const menu = getSheetRecords_(SHEETS.MENU);
   const kategori = getSheetRecords_(SHEETS.KATEGORI);
   const profil = getProfileObject_();
   const stok = getSheetRecords_(SHEETS.STOK);
   const belanja = getSheetRecords_(SHEETS.BELANJA);
   const transaksi = getSheetRecords_(SHEETS.TRANSAKSI);
-  const keuangan = getSheetRecords_(SHEETS.KEUANGAN);
+  const keuangan = isOwner ? getSheetRecords_(SHEETS.KEUANGAN) : [];
   const logStok = getSheetRecords_(SHEETS.LOG_STOK).slice(-40).reverse();
+  const today = todayStr_();
+
+  const visibleTrx = isOwner
+    ? transaksi.slice(-100).reverse()
+    : transaksi.filter(t => normalizeDateStr_(t.tanggal) === today).reverse();
+
+  const activeShift = getActiveShiftForUser_(username);
+  const allShifts = isOwner ? getSheetRecords_(SHEETS.SHIFTS).slice(-25).reverse() : [];
+  const auditLogs = isOwner ? getSheetRecords_(SHEETS.AUDIT).slice(-60).reverse() : [];
 
   return {
     ok: true,
     server_time: nowIso_(),
-    today: todayStr_(),
+    today: today,
+    role: role || 'OWNER',
+    active_shift: activeShift,
     profil: profil,
     kategori: kategori,
     menu: menu,
     stok: stok,
     belanja: belanja.reverse(),
-    transaksi: transaksi.slice(-100).reverse(),
-    keuangan: keuangan.slice(-60).reverse(),
+    transaksi: visibleTrx,
+    keuangan: isOwner ? keuangan.slice(-60).reverse() : [],
     log_stok: logStok,
-    report: buildFinancialReport_(period || 'today', transaksi, belanja, keuangan, stok)
+    users: isOwner ? getSafeUsersList_() : [],
+    shifts: allShifts,
+    audit_logs: auditLogs,
+    telegram_settings: isOwner ? getTelegramSettings_() : null,
+    report: isOwner ? buildFinancialReport_(period || 'today', transaksi, belanja, keuangan, stok) : null
   };
 }
 
-function createSale_(payload, operator) {
+function createSale_(payload, operator, role, username) {
+  const isOwner = (!role || role === 'OWNER');
+  if (!isOwner && username) {
+    const activeShift = getActiveShiftForUser_(username);
+    if (!activeShift) {
+      return { ok: false, error: 'Kasir terkunci: Anda wajib Buka Shift terlebih dahulu sebelum melakukan transaksi.' };
+    }
+  }
   const items = Array.isArray(payload.items) ? payload.items : [];
   if (items.length === 0) {
     return { ok: false, error: 'Keranjang belanja masih kosong.' };
   }
 
   const metode = String(payload.metode_bayar || 'TUNAI').toUpperCase();
-  const diskon = Math.max(0, Number(payload.diskon || 0));
+  // Anti-fraud: Kasir tidak diizinkan memberi diskon sepihak
+  const diskon = isOwner ? Math.max(0, Number(payload.diskon || 0)) : 0;
   const uangDiterima = Math.max(0, Number(payload.uang_diterima || 0));
   const catatan = String(payload.catatan || '').trim();
 
@@ -929,7 +1048,8 @@ function voidSale_(payload, operator) {
   return { ok: false, error: 'Transaksi tidak ditemukan.' };
 }
 
-function adjustStock_(payload, source, operator) {
+function adjustStock_(payload, source, operator, role) {
+  const isOwner = (!role || role === 'OWNER');
   const stokId = String(payload.id_stok || '').trim();
   const delta = Number(payload.perubahan || 0);
   const absolute = (payload.set_nilai !== undefined && payload.set_nilai !== null && payload.set_nilai !== '');
@@ -938,6 +1058,10 @@ function adjustStock_(payload, source, operator) {
   if (!stokId) return { ok: false, error: 'ID stok wajib diisi.' };
 
   if (absolute) {
+    if (!isOwner) {
+      logAudit_('ANTI_FRAUD_STOCK', operator, 'BLOCKED', 'Kasir mencoba stok opname manual pada ' + stokId);
+      return { ok: false, error: 'Stok opname manual hanya boleh dilakukan oleh Owner.' };
+    }
     const targetVal = Math.max(0, Number(payload.set_nilai));
     const current = getSheetRecords_(SHEETS.STOK).find(s => s.id_stok === stokId);
     if (!current) return { ok: false, error: 'Item stok tidak ditemukan.' };
@@ -946,7 +1070,17 @@ function adjustStock_(payload, source, operator) {
   }
 
   if (delta === 0) return { ok: false, error: 'Perubahan stok tidak boleh 0.' };
-  return adjustStockInternal_(stokId, delta, source, keterangan || (delta > 0 ? 'Restock' : 'Pengurangan manual'), operator);
+  if (!isOwner && delta < 0) {
+    logAudit_('ANTI_FRAUD_STOCK', operator, 'BLOCKED', 'Kasir mencoba mengurangi stok ' + stokId + ' sebanyak ' + delta);
+    notifyAdmins_('🚨 <b>PERINGATAN ANTI-FRAUD STOK</b>\nKasir <b>' + escapeHtml_(operator) + '</b> mencoba mengurangi stok <code>' + escapeHtml_(stokId) + '</code> (' + delta + ') dan diblokir sistem.');
+    return { ok: false, error: 'Kasir tidak diizinkan mengurangi stok secara manual. Hubungi Owner jika ada barang rusak.' };
+  }
+
+  const res = adjustStockInternal_(stokId, delta, source, keterangan || (delta > 0 ? 'Restock' : 'Pengurangan manual'), operator);
+  if (res && res.ok && !isOwner) {
+    notifyAdmins_('📦 <b>Update Stok oleh Kasir</b>\nKasir: <b>' + escapeHtml_(operator) + '</b>\nItem: ' + escapeHtml_(res.nama_item) + '\nTambah: <code>+' + delta + ' ' + res.satuan + '</code> (Sisa: <b>' + res.stok_sesudah + '</b>)');
+  }
+  return res;
 }
 
 function adjustStockInternal_(stokId, delta, source, keterangan, operator) {
@@ -1417,10 +1551,14 @@ function buildFinancialReport_(period, cachedTrx, cachedBelanja, cachedKeuangan,
   let estimasiHppTerjual = 0;
   let jumlahTransaksi = 0;
   let totalAyamTerjual = 0;
+  let terjualGeprek = 0;
+  let terjualBakar = 0;
   let totalMinumanTerjual = 0;
+  let pendingVoidCount = 0;
   const metodeBreakdown = { TUNAI: 0, QRIS: 0, TRANSFER: 0 };
 
   trxList.forEach(t => {
+    if (String(t.status) === 'PENDING_VOID') pendingVoidCount += 1;
     if (String(t.status) !== 'LUNAS') return;
     if (!inPeriod(t.tanggal)) return;
 
@@ -1435,8 +1573,16 @@ function buildFinancialReport_(period, cachedTrx, cachedBelanja, cachedKeuangan,
     try {
       const items = JSON.parse(t.items_json || '[]');
       items.forEach(it => {
-        totalAyamTerjual += Number(it.ayam_used) || 0;
-        totalMinumanTerjual += Number(it.saset_used) || 0;
+        const gep = Number(it.ayam_used) || 0;
+        terjualGeprek += gep;
+        totalAyamTerjual += gep;
+        if (String(it.link_stok_id || '') === 'STK-AYAM-BAKAR-01') {
+          const bkr = Number(it.saset_used) || Number(it.qty) || 0;
+          terjualBakar += bkr;
+          totalAyamTerjual += bkr;
+        } else {
+          totalMinumanTerjual += Number(it.saset_used) || 0;
+        }
       });
     } catch (e) {}
   });
@@ -1522,6 +1668,9 @@ function buildFinancialReport_(period, cachedTrx, cachedBelanja, cachedKeuangan,
     margin_persen: marginPersen,
     jumlah_transaksi: jumlahTransaksi,
     total_ayam_terjual: totalAyamTerjual,
+    terjual_geprek: terjualGeprek,
+    terjual_bakar: terjualBakar,
+    pending_void_count: pendingVoidCount,
     total_minuman_terjual: totalMinumanTerjual,
     sisa_ayam_potong: ayamStok ? Number(ayamStok.stok_saat_ini) : 0,
     low_stock_count: lowStocks.length,
@@ -1603,8 +1752,8 @@ function handleTelegramUpdate_(update) {
 
       case '/stok': {
         const list = getSheetRecords_(SHEETS.STOK);
-        const ayam = list.filter(s => s.tipe === 'AYAM_POTONG');
-        const min = list.filter(s => s.tipe !== 'AYAM_POTONG');
+        const ayam = list.filter(s => s.tipe === 'AYAM_POTONG' || s.tipe === 'AYAM_BAKAR');
+        const min = list.filter(s => s.tipe !== 'AYAM_POTONG' && s.tipe !== 'AYAM_BAKAR');
 
         let out = '🍗 <b>STOK AYAM GEPREK RAKYAT</b>\n';
         ayam.forEach(a => {
@@ -1617,6 +1766,31 @@ function handleTelegramUpdate_(update) {
           out += '• ' + escapeHtml_(m.nama_item) + ': <code>' + m.stok_saat_ini + ' ' + m.satuan + '</code>' + warn + '\n';
         });
         sendTelegram_(chatId, out);
+        break;
+      }
+
+      case '/tambahayambakar':
+      case '/kurangayambakar': {
+        ensureAyamBakarStock_();
+        const sub = args.split(/\s+/);
+        const qty = parseInt(sub[0], 10);
+        const note = sub.slice(1).join(' ') || (cmd === '/tambahayambakar' ? 'Bakaran baru via Telegram' : 'Pengurangan via Telegram');
+        if (!qty || qty <= 0) {
+          sendTelegram_(chatId, 'Format: <code>' + cmd + ' 20 bakaran sore</code>');
+          break;
+        }
+        const delta = cmd === '/tambahayambakar' ? qty : -qty;
+        const res = withLock_(() => adjustStockInternal_('STK-AYAM-BAKAR-01', delta, 'TELEGRAM', note, fromName));
+        if (res.ok) {
+          sendTelegram_(chatId,
+            '🔥 <b>Stok Ayam Bakar Diperbarui</b>\n' +
+            'Perubahan: <code>' + (delta > 0 ? '+' : '') + delta + ' potong</code>\n' +
+            'Sisa sekarang: <b>' + res.stok_sesudah + ' potong</b>\n' +
+            'Catatan: ' + escapeHtml_(note)
+          );
+        } else {
+          sendTelegram_(chatId, '❌ ' + escapeHtml_(res.error));
+        }
         break;
       }
 
@@ -2342,4 +2516,495 @@ function handleAiScanImageApi_(payload, user) {
 
   const result = scanAndIngestImage_(b64, mime, caption, 'WEB_OCR', user);
   return { ok: true, result: result };
+}
+
+
+/* ============================================================================
+ * 8. AYAM BAKAR STOCK, MULTI-USER (OWNER/KASIR) & TELEGRAM RECEIPT BROADCAST (v1.4)
+ * ============================================================================ */
+
+function ensureAyamBakarStock_() {
+  const ss = getSpreadsheet_();
+  const sh = ss.getSheetByName(SHEETS.STOK);
+  if (!sh || sh.getLastRow() === 0) return;
+  const values = sh.getDataRange().getValues();
+  for (let r = 1; r < values.length; r++) {
+    if (String(values[r][0]) === 'STK-AYAM-BAKAR-01') return;
+  }
+  sh.appendRow(['STK-AYAM-BAKAR-01', 'Ayam Bakar Siap Jual', 'AYAM_BAKAR', 'potong', 25, 0, 0, 25, 8, 7800, nowIso_()]);
+}
+
+function ensureUsersSheet_() {
+  const ss = getSpreadsheet_();
+  let sh = ss.getSheetByName(SHEETS.USERS);
+  if (!sh) {
+    sh = ss.insertSheet(SHEETS.USERS);
+  }
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, 8).setValues([['username', 'nama_lengkap', 'role', 'password_salt', 'password_hash', 'telegram_chat_id', 'aktif', 'created_at']]);
+    sh.getRange(1, 1, 1, 8)
+      .setBackground('#7F1D1D')
+      .setFontColor('#FFFFFF')
+      .setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function findEmployeeByUsername_(username) {
+  ensureUsersSheet_();
+  const list = getSheetRecords_(SHEETS.USERS);
+  const target = String(username || '').trim().toLowerCase();
+  return list.find(u => String(u.username || '').trim().toLowerCase() === target) || null;
+}
+
+function getSafeUsersList_() {
+  ensureUsersSheet_();
+  return getSheetRecords_(SHEETS.USERS).map(u => ({
+    username: u.username,
+    nama_lengkap: u.nama_lengkap,
+    role: u.role || 'KASIR',
+    telegram_chat_id: u.telegram_chat_id || '',
+    aktif: u.aktif || 'YA',
+    created_at: u.created_at || ''
+  }));
+}
+
+function saveEmployeeUser_(payload, ownerUser) {
+  const sh = ensureUsersSheet_();
+  const username = String(payload.username || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+  const nama = String(payload.nama_lengkap || '').trim();
+  const password = String(payload.password || '');
+  const role = (String(payload.role || 'KASIR').toUpperCase() === 'OWNER') ? 'OWNER' : 'KASIR';
+  const tgId = String(payload.telegram_chat_id || '').replace(/[^0-9]/g, '');
+  const aktif = (payload.aktif === 'TIDAK') ? 'TIDAK' : 'YA';
+
+  if (!username || username.length < 3) return { ok: false, error: 'Username minimal 3 karakter (huruf/angka).' };
+  if (!nama) return { ok: false, error: 'Nama lengkap karyawan wajib diisi.' };
+
+  const ownerUsername = (PropertiesService.getScriptProperties().getProperty('ADMIN_USERNAME') || 'owner').toLowerCase();
+  if (username === ownerUsername) {
+    return { ok: false, error: 'Username tersebut sudah dipakai akun Owner utama.' };
+  }
+
+  const values = sh.getDataRange().getValues();
+  for (let r = 1; r < values.length; r++) {
+    if (String(values[r][0]).trim().toLowerCase() === username) {
+      let salt = values[r][3];
+      let hash = values[r][4];
+      if (password) {
+        if (password.length < 6) return { ok: false, error: 'Kata sandi baru minimal 6 karakter.' };
+        salt = generateRandomHex_(32);
+        hash = hashPassword_(password, salt);
+      }
+      sh.getRange(r + 1, 1, 1, 8).setValues([[
+        username, sanitizeCell_(nama), role, salt, hash, tgId, aktif, values[r][7] || nowIso_()
+      ]]);
+      logAudit_('SAVE_USER', ownerUser, 'SUCCESS', 'Update user: ' + username + ' (' + role + ')');
+      return { ok: true, message: 'Data user "' + nama + '" diperbarui.' };
+    }
+  }
+
+  if (password.length < 6) return { ok: false, error: 'Kata sandi untuk user baru minimal 6 karakter.' };
+  const salt = generateRandomHex_(32);
+  const hash = hashPassword_(password, salt);
+  sh.appendRow([username, sanitizeCell_(nama), role, salt, hash, tgId, aktif, nowIso_()]);
+  logAudit_('CREATE_USER', ownerUser, 'SUCCESS', 'Tambah user baru: ' + username + ' (' + role + ')');
+  notifyAdmins_('👤 <b>User Karyawan Baru Ditambahkan</b>\nNama: <b>' + escapeHtml_(nama) + '</b>\nUsername: <code>' + escapeHtml_(username) + '</code>\nRole: <b>' + role + '</b>');
+  return { ok: true, message: 'Akun karyawan "' + nama + '" berhasil dibuat.' };
+}
+
+function deleteEmployeeUser_(payload, ownerUser) {
+  const username = String(payload.username || '').trim().toLowerCase();
+  if (!username) return { ok: false, error: 'Username kosong.' };
+  const sh = ensureUsersSheet_();
+  const values = sh.getDataRange().getValues();
+  for (let r = 1; r < values.length; r++) {
+    if (String(values[r][0]).trim().toLowerCase() === username) {
+      sh.deleteRow(r + 1);
+      handleLogoutAll_(ownerUser);
+      logAudit_('DELETE_USER', ownerUser, 'SUCCESS', 'Hapus user: ' + username);
+      return { ok: true, message: 'Akun "' + username + '" dihapus.' };
+    }
+  }
+  return { ok: false, error: 'User tidak ditemukan.' };
+}
+
+function sendReceiptToTelegramAdmins_(trxId, senderName) {
+  const id = String(trxId || '').trim();
+  if (!id) return { ok: false, error: 'ID transaksi kosong.' };
+
+  const trx = getSheetRecords_(SHEETS.TRANSAKSI).find(t => String(t.id_transaksi) === id);
+  if (!trx) return { ok: false, error: 'Transaksi tidak ditemukan.' };
+
+  const profil = getProfileObject_();
+  let items = [];
+  try { items = JSON.parse(trx.items_json || '[]'); } catch (e) {}
+
+  let lines = [
+    '🧾 <b>STRUK TRANSAKSI — ' + escapeHtml_(profil.nama_usaha || 'AYAM GEPREK RAKYAT') + '</b>',
+    'No: <code>' + escapeHtml_(trx.id_transaksi) + '</code>',
+    'Waktu: ' + escapeHtml_(trx.tanggal) + ' ' + escapeHtml_(trx.waktu),
+    'Kasir: <b>' + escapeHtml_(trx.kasir) + '</b> | Bayar: <b>' + escapeHtml_(trx.metode_bayar) + '</b>',
+    '────────────────────'
+  ];
+  items.forEach(it => {
+    lines.push('• ' + escapeHtml_(it.nama_menu) + (it.level ? ' [' + escapeHtml_(it.level) + ']' : '') + ' — ' + it.qty + 'x ' + rp_(it.harga) + ' = <b>' + rp_(it.subtotal || it.qty * it.harga) + '</b>');
+  });
+  lines.push('────────────────────');
+  if (Number(trx.diskon) > 0) lines.push('Diskon: -' + rp_(trx.diskon));
+  lines.push('💰 <b>TOTAL: ' + rp_(trx.total_bayar) + '</b>');
+  if (String(trx.metode_bayar) === 'TUNAI') {
+    lines.push('Tunai: ' + rp_(trx.uang_diterima) + ' | Kembali: ' + rp_(trx.kembalian));
+  }
+  lines.push('<i>Dikirim oleh: ' + escapeHtml_(senderName) + '</i>');
+
+  const ok = notifyAdmins_(lines.join('\n'));
+  if (!ok) return { ok: false, error: 'Gagal mengirim struk ke Telegram. Cek TELEGRAM_ALLOWED_CHAT_IDS.' };
+  return { ok: true, message: 'Struk berhasil dikirim ke semua Telegram Admin yang terdaftar.' };
+}
+
+/* ============================================================================
+ * 9. SHIFT LOCK, BLIND CLOSING, VOID APPROVAL, OPNAME & TELEGRAM CONFIG (v1.5)
+ * ============================================================================ */
+
+function ensureShiftsSheet_() {
+  const ss = getSpreadsheet_();
+  let sh = ss.getSheetByName(SHEETS.SHIFTS);
+  if (!sh) sh = ss.insertSheet(SHEETS.SHIFTS);
+  if (sh.getLastRow() === 0) {
+    const hdr = [
+      'id_shift', 'username', 'nama_kasir', 'waktu_buka', 'waktu_tutup', 'status',
+      'modal_awal', 'stok_awal_geprek', 'stok_awal_bakar',
+      'sistem_tunai', 'sistem_qris', 'sistem_transfer',
+      'sistem_sisa_geprek', 'sistem_sisa_bakar',
+      'fisik_tunai', 'fisik_sisa_geprek', 'fisik_sisa_bakar',
+      'selisih_kas', 'selisih_geprek', 'selisih_bakar', 'catatan'
+    ];
+    sh.getRange(1, 1, 1, hdr.length).setValues([hdr]);
+    sh.getRange(1, 1, 1, hdr.length).setBackground('#7F1D1D').setFontColor('#FFFFFF').setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function getActiveShiftForUser_(username) {
+  if (!username) return null;
+  ensureShiftsSheet_();
+  const target = String(username).trim().toLowerCase();
+  const list = getSheetRecords_(SHEETS.SHIFTS);
+  for (let i = list.length - 1; i >= 0; i--) {
+    const s = list[i];
+    if (String(s.username || '').trim().toLowerCase() === target && String(s.status) === 'AKTIF') {
+      return s;
+    }
+  }
+  return null;
+}
+
+function openKasirShift_(payload, username, displayName) {
+  const existing = getActiveShiftForUser_(username);
+  if (existing) return { ok: true, shift: existing, message: 'Shift sudah aktif.' };
+
+  const sh = ensureShiftsSheet_();
+  const modalAwal = Math.max(0, Number(payload.modal_awal) || 0);
+  const stok = getSheetRecords_(SHEETS.STOK);
+  const stGep = stok.find(x => x.id_stok === 'STK-AYAM-01');
+  const stBkr = stok.find(x => x.id_stok === 'STK-AYAM-BAKAR-01');
+  const awalGep = stGep ? Number(stGep.stok_saat_ini) : 0;
+  const awalBkr = stBkr ? Number(stBkr.stok_saat_ini) : 0;
+
+  const idShift = 'SHF-' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyyMMdd-HHmmss');
+  const now = nowIso_();
+  sh.appendRow([
+    idShift, username, sanitizeCell_(displayName), now, '', 'AKTIF',
+    modalAwal, awalGep, awalBkr,
+    0, 0, 0, awalGep, awalBkr,
+    0, 0, 0, 0, 0, 0, ''
+  ]);
+
+  logAudit_('SHIFT_OPEN', username, 'SUCCESS', 'Buka shift ' + idShift + ' | Modal laci: ' + rp_(modalAwal) + ' | Geprek: ' + awalGep + ', Bakar: ' + awalBkr);
+  notifyAdmins_(
+    '🟢 <b>SHIFT KASIR DIBUKA</b>\n' +
+    'Kasir: <b>' + escapeHtml_(displayName) + '</b> (<code>' + escapeHtml_(username) + '</code>)\n' +
+    'Modal Laci: <b>' + rp_(modalAwal) + '</b>\n' +
+    'Stok Awal: Geprek <b>' + awalGep + ' ptg</b> | Bakar <b>' + awalBkr + ' ptg</b>\n' +
+    'Waktu: ' + nowDisplay_()
+  );
+
+  return { ok: true, shift: getActiveShiftForUser_(username), message: 'Shift berhasil dibuka! Kasir siap digunakan.' };
+}
+
+function closeKasirShift_(payload, username, displayName, role) {
+  const sh = ensureShiftsSheet_();
+  const values = sh.getDataRange().getValues();
+  const headers = values[0];
+  const target = String(username || '').trim().toLowerCase();
+
+  let rowIdx = -1;
+  for (let r = values.length - 1; r >= 1; r--) {
+    if (String(values[r][1]).trim().toLowerCase() === target && String(values[r][5]) === 'AKTIF') {
+      rowIdx = r;
+      break;
+    }
+  }
+  if (rowIdx === -1) return { ok: false, error: 'Tidak ada shift aktif untuk ditutup.' };
+
+  const idShift = String(values[rowIdx][0]);
+  const waktuBuka = String(values[rowIdx][3]);
+  const modalAwal = Number(values[rowIdx][6]) || 0;
+
+  const fisikTunai = Math.max(0, Number(payload.fisik_tunai) || 0);
+  const fisikGeprek = Math.max(0, Number(payload.fisik_sisa_geprek) || 0);
+  const fisikBakar = Math.max(0, Number(payload.fisik_sisa_bakar) || 0);
+  const catatan = String(payload.catatan || '').trim();
+
+  // Hitung total penjualan sistem sejak waktuBuka (berdasarkan tanggal & kasir)
+  const trxList = getSheetRecords_(SHEETS.TRANSAKSI);
+  let sisTunai = 0, sisQris = 0, sisTf = 0;
+  const openDate = waktuBuka.slice(0, 10);
+  const openTime = waktuBuka.slice(11, 19) || '00:00:00';
+  trxList.forEach(t => {
+    if (String(t.status) !== 'LUNAS') return;
+    const tDate = normalizeDateStr_(t.tanggal);
+    const tTime = String(t.waktu || '00:00:00');
+    if (tDate < openDate || (tDate === openDate && tTime < openTime)) return;
+    const kasirStr = String(t.kasir || '').toLowerCase();
+    if (!kasirStr.includes(target) && !kasirStr.includes(String(displayName || '').toLowerCase())) return;
+    const tot = Number(t.total_bayar) || 0;
+    const m = String(t.metode_bayar || 'TUNAI').toUpperCase();
+    if (m === 'TUNAI') sisTunai += tot;
+    else if (m === 'QRIS') sisQris += tot;
+    else sisTf += tot;
+  });
+
+  const expectedCash = modalAwal + sisTunai;
+  const stok = getSheetRecords_(SHEETS.STOK);
+  const stGep = stok.find(x => x.id_stok === 'STK-AYAM-01');
+  const stBkr = stok.find(x => x.id_stok === 'STK-AYAM-BAKAR-01');
+  const sisGep = stGep ? Number(stGep.stok_saat_ini) : 0;
+  const sisBkr = stBkr ? Number(stBkr.stok_saat_ini) : 0;
+
+  const selisihKas = fisikTunai - expectedCash;
+  const selisihGeprek = fisikGeprek - sisGep;
+  const selisihBakar = fisikBakar - sisBkr;
+  const hasFraud = (selisihKas !== 0 || selisihGeprek !== 0 || selisihBakar !== 0);
+
+  const now = nowIso_();
+  sh.getRange(rowIdx + 1, 5, 1, 17).setValues([[
+    now, 'SELESAI',
+    modalAwal, values[rowIdx][7], values[rowIdx][8],
+    sisTunai, sisQris, sisTf,
+    sisGep, sisBkr,
+    fisikTunai, fisikGeprek, fisikBakar,
+    selisihKas, selisihGeprek, selisihBakar,
+    sanitizeCell_(catatan)
+  ]]);
+
+  const summaryText = 'Tutup shift ' + idShift + ' | Selisih Kas: ' + rp_(selisihKas) + ' | Selisih Geprek: ' + selisihGeprek + ' | Selisih Bakar: ' + selisihBakar;
+  logAudit_(hasFraud ? 'FRAUD_ALERT' : 'SHIFT_CLOSE', username, hasFraud ? 'SELISIH' : 'OK', summaryText + (catatan ? ' | ' + catatan : ''));
+
+  const tgCfg = getTelegramSettings_();
+  if (tgCfg.alert_shift || (hasFraud && tgCfg.alert_fraud)) {
+    notifyAdmins_(
+      (hasFraud ? '🚨 <b>LAPORAN TUTUP SHIFT — TERDETEKSI SELISIH!</b>\n' : '🔒 <b>LAPORAN TUTUP SHIFT (BLIND CLOSING)</b>\n') +
+      'Shift: <code>' + idShift + '</code> | Kasir: <b>' + escapeHtml_(displayName) + '</b>\n' +
+      'Modal Awal: ' + rp_(modalAwal) + '\n' +
+      'Penjualan Tunai Sistem: ' + rp_(sisTunai) + ' (QRIS: ' + rp_(sisQris) + ', TF: ' + rp_(sisTf) + ')\n' +
+      'Ekspektasi Laci: <b>' + rp_(expectedCash) + '</b> vs Fisik: <b>' + rp_(fisikTunai) + '</b>\n' +
+      'Selisih Kas: <b>' + (selisihKas >= 0 ? '+' : '') + rp_(selisihKas) + '</b>\n' +
+      'Ayam Geprek: Sistem ' + sisGep + ' vs Fisik ' + fisikGeprek + ' (<b>' + (selisihGeprek >= 0 ? '+' : '') + selisihGeprek + '</b>)\n' +
+      'Ayam Bakar: Sistem ' + sisBkr + ' vs Fisik ' + fisikBakar + ' (<b>' + (selisihBakar >= 0 ? '+' : '') + selisihBakar + '</b>)' +
+      (catatan ? '\nCatatan: ' + escapeHtml_(catatan) : '')
+    );
+  }
+
+  return { ok: true, message: 'Shift berhasil ditutup! Laporan Blind Closing sudah dikirim ke Owner.' };
+}
+
+function requestVoidSale_(payload, username, displayName) {
+  const trxId = String(payload.id_transaksi || '').trim();
+  const reason = String(payload.alasan || '').trim();
+  if (!trxId) return { ok: false, error: 'ID transaksi kosong.' };
+  if (!reason || reason.length < 3) return { ok: false, error: 'Alasan pengajuan void wajib diisi (min. 3 karakter).' };
+
+  const ss = getSpreadsheet_();
+  const sh = ss.getSheetByName(SHEETS.TRANSAKSI);
+  const values = sh.getDataRange().getValues();
+  const headers = values[0];
+  const idxId = headers.indexOf('id_transaksi');
+  const idxStatus = headers.indexOf('status');
+  const idxNote = headers.indexOf('catatan');
+  const idxTotal = headers.indexOf('total_bayar');
+
+  for (let r = 1; r < values.length; r++) {
+    if (String(values[r][idxId]) === trxId) {
+      if (String(values[r][idxStatus]) !== 'LUNAS') {
+        return { ok: false, error: 'Hanya transaksi berstatus LUNAS yang bisa diajukan void.' };
+      }
+      sh.getRange(r + 1, idxStatus + 1).setValue('PENDING_VOID');
+      const prevNote = values[r][idxNote] ? values[r][idxNote] + ' | ' : '';
+      sh.getRange(r + 1, idxNote + 1).setValue(sanitizeCell_(prevNote + '[REQ VOID ' + username + ']: ' + reason));
+
+      logAudit_('VOID_REQUEST', username, 'PENDING', trxId + ' (' + rp_(values[r][idxTotal]) + ') — ' + reason);
+      notifyAdmins_(
+        '⚠️ <b>PERMINTAAN VOID TRANSAKSI</b>\n' +
+        'No. Struk: <code>' + escapeHtml_(trxId) + '</code>\n' +
+        'Nominal: <b>' + rp_(values[r][idxTotal]) + '</b>\n' +
+        'Diajukan oleh: <b>' + escapeHtml_(displayName) + '</b>\n' +
+        'Alasan: ' + escapeHtml_(reason) + '\n' +
+        '<i>Buka tab Void &amp; Audit Log di Dashboard Owner untuk menyetujui atau menolak.</i>'
+      );
+      return { ok: true, message: 'Permintaan void dikirim ke Owner untuk persetujuan.' };
+    }
+  }
+  return { ok: false, error: 'Transaksi tidak ditemukan.' };
+}
+
+function approveVoidSale_(payload, ownerUser) {
+  const res = voidSale_({ id_transaksi: payload.id_transaksi, alasan: payload.alasan || 'Disetujui Owner' }, ownerUser);
+  if (res.ok) {
+    logAudit_('VOID_APPROVE', ownerUser, 'SUCCESS', 'Menyetujui void ' + payload.id_transaksi);
+  }
+  return res;
+}
+
+function rejectVoidSale_(payload, ownerUser) {
+  const trxId = String(payload.id_transaksi || '').trim();
+  const ss = getSpreadsheet_();
+  const sh = ss.getSheetByName(SHEETS.TRANSAKSI);
+  const values = sh.getDataRange().getValues();
+  const headers = values[0];
+  const idxId = headers.indexOf('id_transaksi');
+  const idxStatus = headers.indexOf('status');
+  const idxNote = headers.indexOf('catatan');
+
+  for (let r = 1; r < values.length; r++) {
+    if (String(values[r][idxId]) === trxId) {
+      if (String(values[r][idxStatus]) !== 'PENDING_VOID') {
+        return { ok: false, error: 'Transaksi tidak sedang menunggu persetujuan void.' };
+      }
+      sh.getRange(r + 1, idxStatus + 1).setValue('LUNAS');
+      sh.getRange(r + 1, idxNote + 1).setValue(sanitizeCell_((values[r][idxNote] ? values[r][idxNote] + ' | ' : '') + '[VOID DITOLAK Owner]'));
+      logAudit_('VOID_REJECT', ownerUser, 'REJECTED', 'Menolak permintaan void ' + trxId);
+      return { ok: true, message: 'Permintaan void ditolak. Transaksi tetap LUNAS.' };
+    }
+  }
+  return { ok: false, error: 'Transaksi tidak ditemukan.' };
+}
+
+function performStockOpname_(payload, ownerUser) {
+  const fisikGep = Math.max(0, Number(payload.fisik_geprek));
+  const fisikBkr = Math.max(0, Number(payload.fisik_bakar));
+  const catatan = String(payload.catatan || 'Stock Opname Fisik').trim();
+  if (isNaN(fisikGep) || isNaN(fisikBkr)) return { ok: false, error: 'Jumlah fisik ayam harus berupa angka.' };
+
+  const stok = getSheetRecords_(SHEETS.STOK);
+  const stGep = stok.find(x => x.id_stok === 'STK-AYAM-01');
+  const stBkr = stok.find(x => x.id_stok === 'STK-AYAM-BAKAR-01');
+  const oldGep = stGep ? Number(stGep.stok_saat_ini) : 0;
+  const oldBkr = stBkr ? Number(stBkr.stok_saat_ini) : 0;
+
+  const selGep = fisikGep - oldGep;
+  const selBkr = fisikBkr - oldBkr;
+
+  adjustStock_({ id_stok: 'STK-AYAM-01', set_nilai: fisikGep, keterangan: 'Opname: ' + catatan }, 'OPNAME', ownerUser, 'OWNER');
+  adjustStock_({ id_stok: 'STK-AYAM-BAKAR-01', set_nilai: fisikBkr, keterangan: 'Opname: ' + catatan }, 'OPNAME', ownerUser, 'OWNER');
+
+  const hasDiff = (selGep !== 0 || selBkr !== 0);
+  logAudit_(
+    hasDiff ? 'FRAUD_ALERT' : 'STOCK_OPNAME',
+    ownerUser,
+    hasDiff ? 'SELISIH' : 'COCOK',
+    'Opname Geprek: ' + oldGep + '->' + fisikGep + ' (' + (selGep >= 0 ? '+' : '') + selGep + '), Bakar: ' + oldBkr + '->' + fisikBkr + ' (' + (selBkr >= 0 ? '+' : '') + selBkr + ') | ' + catatan
+  );
+
+  const tgCfg = getTelegramSettings_();
+  if (hasDiff && tgCfg.alert_fraud) {
+    notifyAdmins_(
+      '📋 <b>HASIL STOCK OPNAME — SELISIH TERDETEKSI</b>\n' +
+      'Ayam Geprek: Sistem ' + oldGep + ' vs Fisik ' + fisikGep + ' (<b>' + (selGep >= 0 ? '+' : '') + selGep + ' ptg</b>)\n' +
+      'Ayam Bakar: Sistem ' + oldBkr + ' vs Fisik ' + fisikBkr + ' (<b>' + (selBkr >= 0 ? '+' : '') + selBkr + ' ptg</b>)\n' +
+      'Catatan: ' + escapeHtml_(catatan)
+    );
+  }
+
+  return {
+    ok: true,
+    selisih_geprek: selGep,
+    selisih_bakar: selBkr,
+    message: hasDiff
+      ? 'Stock Opname tersimpan! Selisih Geprek: ' + (selGep >= 0 ? '+' : '') + selGep + ', Bakar: ' + (selBkr >= 0 ? '+' : '') + selBkr + '.'
+      : 'Stock Opname tersimpan! Jumlah fisik 100% cocok dengan sistem.'
+  };
+}
+
+function submitStockReport_(payload, username, displayName) {
+  const jenisAyam = String(payload.jenis_ayam || 'Ayam Geprek').trim();
+  const jenisLaporan = String(payload.jenis_laporan || 'Masak Baru (Minta Tambah)').trim();
+  const jumlah = Math.max(0, Number(payload.jumlah) || 0);
+  const keterangan = String(payload.keterangan || '').trim();
+
+  const detail = jenisLaporan + ' — ' + jenisAyam + ' (' + jumlah + ' ptg)' + (keterangan ? ': ' + keterangan : '');
+  logAudit_('STOCK_REPORT', username, 'INFO', detail);
+  notifyAdmins_(
+    '📦 <b>LAPORAN STOK DARI KASIR</b>\n' +
+    'Kasir: <b>' + escapeHtml_(displayName) + '</b>\n' +
+    'Item: <b>' + escapeHtml_(jenisAyam) + '</b>\n' +
+    'Laporan: <b>' + escapeHtml_(jenisLaporan) + '</b> (' + jumlah + ' potong)\n' +
+    (keterangan ? 'Catatan: ' + escapeHtml_(keterangan) + '\n' : '') +
+    '<i>Silakan verifikasi &amp; update stok lewat Dashboard Owner atau Bot Telegram (/tambahayam atau /tambahayambakar).</i>'
+  );
+  return { ok: true, message: 'Laporan stok berhasil dikirim ke Telegram Owner & dicatat di Audit Log.' };
+}
+
+function logReceiptReprint_(trxId, username, displayName, role) {
+  const id = String(trxId || '').trim();
+  if (!id || id === 'TEST-PRINT-001') return { ok: true };
+  logAudit_('REPRINT_RECEIPT', username, role === 'OWNER' ? 'OWNER' : 'KASIR', 'Cetak ulang struk ' + id);
+  if (role !== 'OWNER') {
+    notifyAdmins_('🖨️ <b>Info Cetak Ulang Struk</b>\nKasir <b>' + escapeHtml_(displayName) + '</b> mencetak ulang struk <code>' + escapeHtml_(id) + '</code> pada ' + nowDisplay_());
+  }
+  return { ok: true };
+}
+
+function getTelegramSettings_() {
+  const props = PropertiesService.getScriptProperties();
+  const rawIds = String(props.getProperty('TELEGRAM_ALLOWED_CHAT_IDS') || '');
+  const ids = rawIds.split(',').map(s => s.trim()).filter(Boolean);
+  let labels = {};
+  try { labels = JSON.parse(props.getProperty('TELEGRAM_ALLOWED_LABELS') || '{}'); } catch (e) {}
+
+  return {
+    has_bot_token: !!props.getProperty('TELEGRAM_BOT_TOKEN'),
+    alert_fraud: props.getProperty('TG_ALERT_FRAUD') !== 'false',
+    alert_shift: props.getProperty('TG_ALERT_SHIFT') !== 'false',
+    allowed_users: ids.map(id => ({ id: id, label: labels[id] || 'Admin Telegram' }))
+  };
+}
+
+function saveTelegramSettings_(payload, ownerUser) {
+  const props = PropertiesService.getScriptProperties();
+  const list = Array.isArray(payload.allowed_users) ? payload.allowed_users : [];
+  const cleanIds = [];
+  const labels = {};
+
+  list.forEach(item => {
+    const id = String(item.id || '').replace(/[^0-9-]/g, '').trim();
+    if (!id) return;
+    if (cleanIds.indexOf(id) === -1) cleanIds.push(id);
+    labels[id] = String(item.label || 'Admin Telegram').trim().slice(0, 40);
+  });
+
+  if (cleanIds.length === 0) {
+    return { ok: false, error: 'Minimal harus ada 1 Allowed User ID Telegram agar 2FA tetap berjalan.' };
+  }
+
+  props.setProperty('TELEGRAM_ALLOWED_CHAT_IDS', cleanIds.join(','));
+  props.setProperty('TELEGRAM_ALLOWED_LABELS', JSON.stringify(labels));
+  props.setProperty('TG_ALERT_FRAUD', payload.alert_fraud === false ? 'false' : 'true');
+  props.setProperty('TG_ALERT_SHIFT', payload.alert_shift === false ? 'false' : 'true');
+
+  logAudit_('TG_SETTINGS', ownerUser, 'SUCCESS', 'Update Allowed IDs (' + cleanIds.length + ' user) & alert toggles');
+  return { ok: true, settings: getTelegramSettings_(), message: 'Pengaturan Telegram & Allowed User IDs berhasil disimpan!' };
 }
