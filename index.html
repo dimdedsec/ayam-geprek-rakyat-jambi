@@ -13,6 +13,9 @@
 </head>
 <body>
 
+  <!-- Smooth Background Sync Bar -->
+  <div id="sync-bar" class="sync-bar"></div>
+
   <!-- Toast Notifications -->
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
 
@@ -22,7 +25,7 @@
   <!-- ====================================================================
        AUTH VIEW (LOGIN + 2FA TELEGRAM OTP)
        ==================================================================== -->
-  <section id="auth-view" class="auth-shell">
+  <section id="auth-view" class="auth-shell hidden">
     <div class="auth-brand-panel">
       <div class="brand-mark">
         <div id="auth-brand-emblem" class="brand-emblem" aria-hidden="true">
@@ -56,7 +59,7 @@
       </div>
 
       <div style="font-size:12px; color:rgba(250,248,245,0.45);">
-        Copyright &copy; DIMFASTER Tech 2026. All rights reserved.
+        Copyright &copy; <a href="https://instagram.com/dimfaster" target="_blank" rel="noopener noreferrer" class="footer-brand-link">DIMFASTER Tech</a>. All rights reserved.
       </div>
     </div>
 
@@ -81,7 +84,12 @@
 
           <div class="field">
             <label for="login-password">Kata Sandi</label>
-            <input id="login-password" class="input" type="password" placeholder="Masukkan kata sandi" required autocomplete="current-password" />
+            <div class="pw-wrap">
+              <input id="login-password" class="input" type="password" placeholder="Masukkan kata sandi" required autocomplete="current-password" />
+              <button type="button" id="btn-toggle-login-pw" class="pw-toggle-btn" aria-label="Tampilkan atau sembunyikan kata sandi" title="Tampilkan / Sembunyikan">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
           </div>
 
           <div class="field" style="display:flex; align-items:center; justify-content:space-between; margin-bottom:18px;">
@@ -189,7 +197,7 @@
           <span>Keluar</span>
         </button>
         <div style="font-size:10.5px; color:rgba(250,248,245,0.42); padding:4px 6px 0; line-height:1.35;">
-          Copyright &copy; DIMFASTER Tech 2026.<br/>All rights reserved.
+          Copyright &copy; <a href="https://instagram.com/dimfaster" target="_blank" rel="noopener noreferrer" class="footer-brand-link">DIMFASTER Tech</a>.<br/>All rights reserved.
         </div>
       </div>
     </aside>

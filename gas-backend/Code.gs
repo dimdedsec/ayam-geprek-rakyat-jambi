@@ -7,7 +7,7 @@
  * ============================================================================
  */
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const TIMEZONE = 'Asia/Jakarta';
 const HASH_ITERATIONS = 600;
 const OTP_TTL_SECONDS = 300;        // 5 menit
@@ -23,7 +23,8 @@ const SHEETS = {
   BELANJA: 'Belanja_Bahan',
   KEUANGAN: 'Keuangan_Modal',
   AUDIT: 'Audit_Keamanan',
-  PROFIL: 'Profil_Usaha'
+  PROFIL: 'Profil_Usaha',
+  KATEGORI: 'Kategori_Menu'
 };
 
 /**
@@ -282,6 +283,16 @@ function setupDatabase_() {
         ['lebar_kertas', '58', nowIso_()],
         ['logo_base64', '', nowIso_()]
       ]
+    },
+    {
+      name: SHEETS.KATEGORI,
+      headers: ['id_kategori', 'nama_kategori', 'urutan'],
+      seed: [
+        ['KAT-01', 'Paket Geprek', 1],
+        ['KAT-02', 'Ayam Satuan', 2],
+        ['KAT-03', 'Minuman Saset', 3],
+        ['KAT-04', 'Tambahan', 4]
+      ]
     }
   ];
 
@@ -445,6 +456,15 @@ function handleApiRequest_(body) {
 
     case 'delete_menu':
       return withLock_(() => toggleMenuStatus_(payload, user));
+
+    case 'remove_menu':
+      return withLock_(() => removeMenuPermanent_(payload, user));
+
+    case 'save_category':
+      return withLock_(() => saveCategory_(payload, user));
+
+    case 'delete_category':
+      return withLock_(() => deleteCategory_(payload, user));
 
     case 'add_shopping':
       return withLock_(() => addShoppingItem_(payload, 'WEB'));
@@ -704,7 +724,9 @@ function verifySessionToken_(token) {
 
 function getBootstrapData_(period) {
   ensureMenuFotoColumn_();
+  ensureCategorySheet_();
   const menu = getSheetRecords_(SHEETS.MENU);
+  const kategori = getSheetRecords_(SHEETS.KATEGORI);
   const profil = getProfileObject_();
   const stok = getSheetRecords_(SHEETS.STOK);
   const belanja = getSheetRecords_(SHEETS.BELANJA);
@@ -717,6 +739,7 @@ function getBootstrapData_(period) {
     server_time: nowIso_(),
     today: todayStr_(),
     profil: profil,
+    kategori: kategori,
     menu: menu,
     stok: stok,
     belanja: belanja.reverse(),
@@ -1188,6 +1211,101 @@ function toggleMenuStatus_(payload, operator) {
     }
   }
   return { ok: false, error: 'Menu tidak ditemukan.' };
+}
+
+function removeMenuPermanent_(payload, operator) {
+  const idMenu = String(payload.id_menu || '').trim();
+  if (!idMenu) return { ok: false, error: 'ID menu kosong.' };
+  const ss = getSpreadsheet_();
+  const sh = ss.getSheetByName(SHEETS.MENU);
+  const values = sh.getDataRange().getValues();
+  for (let r = 1; r < values.length; r++) {
+    if (String(values[r][0]) === idMenu) {
+      const nama = values[r][1];
+      sh.deleteRow(r + 1);
+      logAudit_('REMOVE_MENU', operator, 'SUCCESS', 'Hapus permanen menu: ' + nama);
+      return { ok: true, message: 'Menu "' + nama + '" dihapus permanen.' };
+    }
+  }
+  return { ok: false, error: 'Menu tidak ditemukan.' };
+}
+
+function ensureCategorySheet_() {
+  const ss = getSpreadsheet_();
+  let sh = ss.getSheetByName(SHEETS.KATEGORI);
+  if (!sh) {
+    sh = ss.insertSheet(SHEETS.KATEGORI);
+  }
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, 3).setValues([['id_kategori', 'nama_kategori', 'urutan']]);
+    sh.getRange(1, 1, 1, 3)
+      .setBackground('#7F1D1D')
+      .setFontColor('#FFFFFF')
+      .setFontWeight('bold');
+    sh.setFrozenRows(1);
+    sh.getRange(2, 1, 4, 3).setValues([
+      ['KAT-01', 'Paket Geprek', 1],
+      ['KAT-02', 'Ayam Satuan', 2],
+      ['KAT-03', 'Minuman Saset', 3],
+      ['KAT-04', 'Tambahan', 4]
+    ]);
+  }
+  return sh;
+}
+
+function saveCategory_(payload, operator) {
+  const sh = ensureCategorySheet_();
+  const idKat = String(payload.id_kategori || '').trim();
+  const nama = String(payload.nama_kategori || '').trim();
+  if (!nama) return { ok: false, error: 'Nama kategori wajib diisi.' };
+
+  const values = sh.getDataRange().getValues();
+  if (idKat) {
+    for (let r = 1; r < values.length; r++) {
+      if (String(values[r][0]) === idKat) {
+        const oldName = String(values[r][1] || '').trim();
+        sh.getRange(r + 1, 2).setValue(sanitizeCell_(nama));
+        // Ikut perbarui nama kategori pada sheet Menu yang memakai kategori lama
+        if (oldName && oldName !== nama) {
+          const menuSh = getSpreadsheet_().getSheetByName(SHEETS.MENU);
+          if (menuSh && menuSh.getLastRow() > 1) {
+            const mVals = menuSh.getDataRange().getValues();
+            for (let mr = 1; mr < mVals.length; mr++) {
+              if (String(mVals[mr][2]).trim() === oldName) {
+                menuSh.getRange(mr + 1, 3).setValue(sanitizeCell_(nama));
+              }
+            }
+          }
+        }
+        return { ok: true, id_kategori: idKat, message: 'Kategori diperbarui.' };
+      }
+    }
+  }
+
+  // Cek duplikat nama
+  for (let r = 1; r < values.length; r++) {
+    if (String(values[r][1]).trim().toLowerCase() === nama.toLowerCase()) {
+      return { ok: false, error: 'Kategori "' + nama + '" sudah ada.' };
+    }
+  }
+
+  const newId = 'KAT-' + Date.now().toString(36).slice(-4).toUpperCase();
+  sh.appendRow([newId, sanitizeCell_(nama), values.length]);
+  return { ok: true, id_kategori: newId, message: 'Kategori baru ditambahkan.' };
+}
+
+function deleteCategory_(payload, operator) {
+  const idKat = String(payload.id_kategori || '').trim();
+  if (!idKat) return { ok: false, error: 'ID kategori kosong.' };
+  const sh = ensureCategorySheet_();
+  const values = sh.getDataRange().getValues();
+  for (let r = 1; r < values.length; r++) {
+    if (String(values[r][0]) === idKat) {
+      sh.deleteRow(r + 1);
+      return { ok: true, message: 'Kategori dihapus.' };
+    }
+  }
+  return { ok: false, error: 'Kategori tidak ditemukan.' };
 }
 
 /* --- LIST BELANJA BAHAN POKOK --- */

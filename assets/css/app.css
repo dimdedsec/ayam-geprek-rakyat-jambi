@@ -1425,3 +1425,188 @@ table.data-table tr:last-child td {
     max-width: 90%;
   }
 }
+
+/* ==========================================================================
+   V1.3 ENHANCEMENTS: SYNC BAR, PASSWORD EYE, POS MINUS, SWIPE CART, FOOTER
+   ========================================================================== */
+
+.sync-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 2.5px;
+  z-index: 999;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(90deg, transparent 0%, #DC2626 45%, #F59E0B 55%, transparent 100%);
+  background-size: 200% 100%;
+  transition: opacity 0.25s ease;
+}
+
+.sync-bar.active {
+  opacity: 1;
+  animation: syncShimmer 1.1s linear infinite;
+}
+
+@keyframes syncShimmer {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.pw-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pw-wrap .input {
+  padding-right: 42px;
+}
+
+.pw-toggle-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  border: none;
+  background: transparent;
+  color: var(--ink-500);
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.pw-toggle-btn:hover {
+  color: var(--crimson-700);
+  background: var(--crimson-50);
+}
+
+.footer-brand-link {
+  color: #FCD34D;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.footer-brand-link:hover {
+  text-decoration: underline;
+  color: #FEF08A;
+}
+
+/* POS Selected Menu Card with Quick Minus Button */
+.menu-card.in-cart {
+  border-color: var(--crimson-600);
+  box-shadow: 0 0 0 1.5px rgba(185, 28, 28, 0.22);
+}
+
+.menu-card-qty-bar {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--crimson-950);
+  color: #FFFFFF;
+  border-radius: 999px;
+  padding: 2px 4px 2px 9px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  box-shadow: 0 4px 10px rgba(29, 7, 9, 0.25);
+  z-index: 2;
+}
+
+.menu-card-minus {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: none;
+  background: var(--crimson-600);
+  color: #FFFFFF;
+  font-weight: 800;
+  font-size: 14px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.menu-card-minus:hover {
+  background: #EF4444;
+}
+
+/* Mobile Cart Swipe Handle & Top-Left Back Button */
+.cart-drag-zone {
+  background: var(--crimson-950);
+  touch-action: none;
+}
+
+.cart-drag-handle {
+  display: none;
+  width: 40px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.28);
+  margin: 8px auto 0;
+}
+
+.cart-back-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #FFFFFF;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+@media (max-width: 860px) {
+  .cart-drag-handle {
+    display: block;
+  }
+  .cart-back-btn {
+    display: inline-flex;
+  }
+}
+
+.cat-manager-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cat-chip-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-alt);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cat-chip-item button {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--ink-500);
+}
+
+.cat-chip-item button:hover {
+  background: var(--crimson-50);
+  color: var(--crimson-700);
+}

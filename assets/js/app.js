@@ -10,6 +10,7 @@
     challengeId: '',
     rememberSession: true,
     loading: false,
+    kategori: [],
     menu: [],
     stok: [],
     belanja: [],
@@ -140,6 +141,41 @@
     return sign + 'Rp ' + Math.abs(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   }
 
+  function formatDigits(val) {
+    const digits = String(val === null || val === undefined ? '' : val).replace(/\D/g, '');
+    if (!digits) return '';
+    return digits.replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  }
+
+  function parseMoney(val) {
+    const digits = String(val === null || val === undefined ? '' : val).replace(/\D/g, '');
+    return digits ? Number(digits) : 0;
+  }
+
+  function bindMoneyInputs(root) {
+    if (!root) return;
+    root.querySelectorAll('.money-input').forEach(inp => {
+      if (inp.dataset.moneyBound) return;
+      inp.dataset.moneyBound = '1';
+      inp.addEventListener('input', () => {
+        const formatted = formatDigits(inp.value);
+        inp.value = formatted;
+      });
+    });
+  }
+
+  function setSyncing(active) {
+    const bar = document.getElementById('sync-bar');
+    if (bar) bar.classList.toggle('active', !!active);
+  }
+
+  function getAllCategoryNames() {
+    const fromSheet = (state.kategori || []).map(k => String(k.nama_kategori || '').trim()).filter(Boolean);
+    const fromMenu = (state.menu || []).map(m => String(m.kategori || '').trim()).filter(Boolean);
+    const merged = [...new Set([...fromSheet, ...fromMenu])];
+    return merged.length ? merged : ['Paket Geprek', 'Ayam Satuan', 'Minuman Saset', 'Tambahan'];
+  }
+
   function toast(message, type = 'info') {
     const stack = document.getElementById('toast-stack');
     const el = document.createElement('div');
@@ -171,6 +207,7 @@
     document.getElementById('active-modal-backdrop').onclick = (e) => {
       if (e.target.id === 'active-modal-backdrop') closeModal();
     };
+    bindMoneyInputs(root);
   }
 
   function closeModal() {
@@ -194,34 +231,49 @@
    * INITIALIZATION & AUTHENTICATION FLOW
    * ======================================================================== */
 
+  function applyBootstrapPayload(data) {
+    if (!data) return;
+    state.kategori = data.kategori || [];
+    state.menu = data.menu || [];
+    state.stok = data.stok || [];
+    state.belanja = data.belanja || [];
+    state.transaksi = data.transaksi || [];
+    state.keuangan = data.keuangan || [];
+    state.logStok = data.log_stok || [];
+    state.report = data.report || null;
+    if (data.profil) syncProfileToLocal(data.profil);
+    updateNavBadges();
+  }
+
   async function init() {
     bindGlobalEvents();
     checkServerUrlNotice();
 
-    // Terapkan cache identitas usaha lokal langsung
     const cachedMeta = window.GeprekAPI.getOutletMeta();
     if (cachedMeta) applyBrandIdentity(cachedMeta);
 
     const token = window.GeprekAPI.getToken();
     const apiUrl = window.GeprekAPI.getApiUrl();
 
-    if (apiUrl && !token) {
+    if (token && apiUrl) {
+      // Langsung tampilkan workspace tanpa flash layar login!
+      showAppView();
+      const cached = window.GeprekAPI.getCachedBootstrap();
+      if (cached) {
+        applyBootstrapPayload(cached);
+        renderCurrentTab();
+      }
+      // Sinkron halus di latar belakang (otomatis logout jika token tidak valid)
+      loadBootstrap(false, true);
+      return;
+    }
+
+    showAuthView();
+    if (apiUrl) {
       window.GeprekAPI.call('get_public_profile', {}, { public: true })
         .then(r => { if (r && r.profile) applyBrandIdentity(r.profile); })
         .catch(() => {});
     }
-
-    if (token && apiUrl) {
-      try {
-        await window.GeprekAPI.call('verify_session');
-        showAppView();
-        await loadBootstrap();
-        return;
-      } catch (e) {
-        window.GeprekAPI.clearSession();
-      }
-    }
-    showAuthView();
   }
 
   function checkServerUrlNotice() {
@@ -272,7 +324,7 @@
         } else if (res.token) {
           window.GeprekAPI.setSession(res.token, res.user, state.rememberSession);
           showAppView();
-          await loadBootstrap();
+          loadBootstrap(false, true);
         }
       } catch (err) {
         toast(err.message, 'error');
@@ -299,7 +351,7 @@
         document.getElementById('login-password').value = '';
         showAppView();
         toast('Login berhasil. Selamat bekerja!', 'success');
-        await loadBootstrap();
+        loadBootstrap(false, true);
       } catch (err) {
         toast(err.message, 'error');
       } finally {
@@ -312,6 +364,18 @@
       document.getElementById('login-step2-form').classList.add('hidden');
       document.getElementById('login-step1-form').classList.remove('hidden');
     };
+
+    const btnEye = document.getElementById('btn-toggle-login-pw');
+    const pwInp = document.getElementById('login-password');
+    if (btnEye && pwInp) {
+      btnEye.onclick = () => {
+        const show = pwInp.type === 'password';
+        pwInp.type = show ? 'text' : 'password';
+        btnEye.innerHTML = show
+          ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>'
+          : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+      };
+    }
 
     document.getElementById('btn-open-server-modal').onclick = openServerConfigModal;
     document.getElementById('btn-open-server-modal-inline').onclick = openServerConfigModal;
@@ -327,6 +391,7 @@
 
     document.getElementById('btn-logout').onclick = () => {
       window.GeprekAPI.clearSession();
+      window.GeprekAPI.clearCachedBootstrap();
       showAuthView();
       toast('Anda telah keluar dari sesi.');
     };
@@ -414,30 +479,21 @@
    * DATA LOADING
    * ======================================================================== */
 
-  async function loadBootstrap(showNotif = false) {
+  async function loadBootstrap(showNotif = false, silent = false) {
     state.loading = true;
-    const btnRef = document.getElementById('btn-refresh');
-    if (btnRef) btnRef.disabled = true;
+    setSyncing(true);
 
     try {
       const data = await window.GeprekAPI.call('bootstrap', { period: state.period });
-      state.menu = data.menu || [];
-      state.stok = data.stok || [];
-      state.belanja = data.belanja || [];
-      state.transaksi = data.transaksi || [];
-      state.keuangan = data.keuangan || [];
-      state.logStok = data.log_stok || [];
-      state.report = data.report || null;
-      if (data.profil) syncProfileToLocal(data.profil);
-
-      updateNavBadges();
+      window.GeprekAPI.saveCachedBootstrap(data);
+      applyBootstrapPayload(data);
       renderCurrentTab();
       if (showNotif) toast('Data tersinkron dengan Google Sheets.', 'success');
     } catch (err) {
-      toast(err.message, 'error');
+      if (!silent) toast(err.message, 'error');
     } finally {
       state.loading = false;
-      if (btnRef) btnRef.disabled = false;
+      setSyncing(false);
     }
   }
 
@@ -478,6 +534,17 @@
     document.getElementById('page-title').textContent = meta[0];
     document.getElementById('page-subtitle').textContent = meta[1];
 
+    renderCurrentTab();
+  }
+
+  function decrementFromCartByMenuId(menuId) {
+    for (let i = state.cart.length - 1; i >= 0; i--) {
+      if (state.cart[i].id_menu === menuId) {
+        state.cart[i].qty -= 1;
+        if (state.cart[i].qty <= 0) state.cart.splice(i, 1);
+        break;
+      }
+    }
     renderCurrentTab();
   }
 
@@ -528,8 +595,15 @@
         if (rem <= 0) isOut = true;
       }
 
+      const qtyInCart = state.cart.filter(c => c.id_menu === m.id_menu).reduce((a, c) => a + c.qty, 0);
       return `
-        <button type="button" class="menu-card ${isOut ? 'out-of-stock' : ''}" data-add-menu="${esc(m.id_menu)}" ${isOut ? 'disabled' : ''}>
+        <div role="button" tabindex="${isOut ? '-1' : '0'}" class="menu-card ${isOut ? 'out-of-stock' : ''} ${qtyInCart > 0 ? 'in-cart' : ''}" data-add-menu="${esc(m.id_menu)}" ${isOut ? 'aria-disabled="true"' : ''}>
+          ${qtyInCart > 0 ? `
+            <div class="menu-card-qty-bar">
+              <span>${qtyInCart}x</span>
+              <button type="button" class="menu-card-minus" data-card-minus="${esc(m.id_menu)}" title="Kurangi / hapus dari pesanan">&minus;</button>
+            </div>
+          ` : ''}
           <div>
             ${m.foto_url ? `<img class="menu-card-thumb" src="${esc(m.foto_url)}" alt="${esc(m.nama_menu)}" loading="lazy" />` : ''}
             <div class="menu-card-cat">${esc(m.kategori)}</div>
@@ -539,7 +613,7 @@
             <span class="menu-price">${rp(m.harga_jual)}</span>
             <span class="badge ${isOut ? 'badge-crimson' : 'badge-neutral'} mono" style="font-size:10.5px;">${esc(stockText)}</span>
           </div>
-        </button>
+        </div>
       `;
     }).join('');
 
@@ -602,12 +676,19 @@
           </div>
         </div>
 
-        <aside class="cart-panel ${state.mobileCartOpen ? 'mobile-open' : ''}">
-          <div class="cart-head">
-            <h3>Pesanan (${totalQty})</h3>
-            <div style="display:flex; gap:6px;">
-              ${state.cart.length ? `<button type="button" id="btn-clear-cart" class="btn btn-sm" style="background:rgba(255,255,255,0.12); color:#FFF;">Kosongkan</button>` : ''}
-              <button type="button" id="btn-close-mobile-cart" class="btn btn-sm hidden" style="background:rgba(255,255,255,0.12); color:#FFF;">Tutup</button>
+        <aside class="cart-panel ${state.mobileCartOpen ? 'mobile-open' : ''}" id="cart-panel-el">
+          <div class="cart-drag-zone" id="cart-drag-zone">
+            <div class="cart-drag-handle"></div>
+            <div class="cart-head">
+              <div style="display:flex; align-items:center; gap:10px;">
+                <button type="button" id="btn-close-mobile-cart" class="cart-back-btn" aria-label="Kembali ke menu kasir" title="Kembali ke Kasir">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                </button>
+                <h3>Pesanan (${totalQty})</h3>
+              </div>
+              <div style="display:flex; gap:6px;">
+                ${state.cart.length ? `<button type="button" id="btn-clear-cart" class="btn btn-sm" style="background:rgba(255,255,255,0.12); color:#FFF;">Kosongkan</button>` : ''}
+              </div>
             </div>
           </div>
 
@@ -620,7 +701,7 @@
             </div>
             <div class="summary-line" style="align-items:center;">
               <span>Diskon (Rp)</span>
-              <input id="pos-discount" class="input mono" type="number" min="0" step="500" value="${state.discount}" style="width:110px; padding:4px 8px; text-align:right;" />
+              <input id="pos-discount" class="input mono money-input" type="text" inputmode="numeric" value="${state.discount ? formatDigits(state.discount) : ''}" placeholder="0" style="width:115px; padding:4px 8px; text-align:right;" />
             </div>
             <div class="summary-total">
               <span>Total</span>
@@ -639,7 +720,7 @@
                   <span>Uang Diterima</span>
                   <span class="mono" style="color:var(--emerald-700);">Kembali: ${rp(change)}</span>
                 </label>
-                <input id="pos-cash" class="input mono" type="number" min="0" step="1000" value="${state.cashReceived || ''}" placeholder="${total}" />
+                <input id="pos-cash" class="input mono money-input" type="text" inputmode="numeric" value="${state.cashReceived ? formatDigits(state.cashReceived) : ''}" placeholder="${formatDigits(total)}" />
                 <div class="cash-chips">
                   <button type="button" class="cash-chip" data-cash-val="${total}">Pas</button>
                   <button type="button" class="cash-chip" data-cash-val="20000">20rb</button>
@@ -673,8 +754,58 @@
     }
 
     container.querySelectorAll('[data-add-menu]').forEach(btn => {
-      btn.onclick = () => addToCart(btn.dataset.addMenu);
+      btn.onclick = () => {
+        if (btn.classList.contains('out-of-stock')) return;
+        addToCart(btn.dataset.addMenu);
+      };
     });
+
+    container.querySelectorAll('[data-card-minus]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        decrementFromCartByMenuId(btn.dataset.cardMinus);
+      };
+    });
+
+    const closeCartBtn = document.getElementById('btn-close-mobile-cart');
+    if (closeCartBtn) {
+      closeCartBtn.onclick = () => {
+        state.mobileCartOpen = false;
+        const panel = document.getElementById('cart-panel-el');
+        if (panel) panel.classList.remove('mobile-open');
+      };
+    }
+
+    // Gesture swipe ke bawah pada header keranjang mobile untuk kembali ke menu kasir
+    const dragZone = document.getElementById('cart-drag-zone');
+    const cartPanel = document.getElementById('cart-panel-el');
+    if (dragZone && cartPanel) {
+      let startY = 0;
+      let deltaY = 0;
+      dragZone.addEventListener('touchstart', (e) => {
+        if (!e.touches || !e.touches[0]) return;
+        startY = e.touches[0].clientY;
+        deltaY = 0;
+        cartPanel.style.transition = 'none';
+      }, { passive: true });
+      dragZone.addEventListener('touchmove', (e) => {
+        if (!e.touches || !e.touches[0]) return;
+        deltaY = Math.max(0, e.touches[0].clientY - startY);
+        if (deltaY > 0) {
+          cartPanel.style.transform = `translateY(${deltaY}px)`;
+        }
+      }, { passive: true });
+      dragZone.addEventListener('touchend', () => {
+        cartPanel.style.transition = '';
+        cartPanel.style.transform = '';
+        if (deltaY > 55) {
+          state.mobileCartOpen = false;
+          cartPanel.classList.remove('mobile-open');
+        }
+        startY = 0;
+        deltaY = 0;
+      });
+    }
 
     container.querySelectorAll('[data-qty-inc]').forEach(btn => {
       btn.onclick = () => {
@@ -700,8 +831,10 @@
     const clearBtn = document.getElementById('btn-clear-cart');
     if (clearBtn) clearBtn.onclick = () => { state.cart = []; state.discount = 0; state.cashReceived = 0; renderPosTab(container); };
 
+    bindMoneyInputs(container);
+
     const discInput = document.getElementById('pos-discount');
-    if (discInput) discInput.onchange = (e) => { state.discount = Math.max(0, Number(e.target.value) || 0); renderPosTab(container); };
+    if (discInput) discInput.onchange = (e) => { state.discount = parseMoney(e.target.value); renderPosTab(container); };
 
     container.querySelectorAll('[data-pay-method]').forEach(btn => {
       btn.onclick = () => { state.payMethod = btn.dataset.payMethod; renderPosTab(container); };
@@ -709,7 +842,7 @@
 
     const cashInput = document.getElementById('pos-cash');
     if (cashInput) cashInput.oninput = (e) => {
-      state.cashReceived = Math.max(0, Number(e.target.value) || 0);
+      state.cashReceived = parseMoney(e.target.value);
       const lbl = cashInput.previousElementSibling.querySelector('.mono');
       if (lbl) lbl.textContent = 'Kembali: ' + rp(Math.max(0, state.cashReceived - total));
     };
@@ -781,7 +914,7 @@
       }
 
       openReceiptModal(res.transaksi);
-      await loadBootstrap();
+      loadBootstrap(false, true);
     } catch (err) {
       toast(err.message, 'error');
       btn.disabled = false;
@@ -956,7 +1089,7 @@
       try {
         await window.GeprekAPI.call('reset_daily_stock');
         toast('Counter harian direset.', 'success');
-        await loadBootstrap();
+        loadBootstrap(false, true);
       } catch (err) { toast(err.message, 'error'); }
     };
   }
@@ -964,8 +1097,11 @@
   async function quickAdjustStock(idStok, delta, note) {
     try {
       const res = await window.GeprekAPI.call('adjust_stock', { id_stok: idStok, perubahan: delta, keterangan: note });
+      const local = state.stok.find(x => x.id_stok === idStok);
+      if (local) local.stok_saat_ini = res.stok_sesudah;
+      renderCurrentTab();
       toast(`${res.nama_item}: sisa ${res.stok_sesudah} ${res.satuan}`, 'success');
-      await loadBootstrap();
+      loadBootstrap(false, true);
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -1010,7 +1146,7 @@
         await window.GeprekAPI.call('adjust_stock', payload);
         closeModal();
         toast('Stok berhasil diperbarui.', 'success');
-        await loadBootstrap();
+        loadBootstrap(false, true);
       } catch (err) { toast(err.message, 'error'); }
     };
   }
@@ -1034,7 +1170,7 @@
           <div class="field"><label>Stok Awal</label><input id="ns-awal" class="input mono" type="number" value="20" /></div>
           <div class="field"><label>Alert Minimum</label><input id="ns-min" class="input mono" type="number" value="5" /></div>
         </div>
-        <div class="field"><label>Estimasi HPP per Satuan (Rp)</label><input id="ns-hpp" class="input mono" type="number" value="2000" /></div>
+        <div class="field"><label>Estimasi HPP per Satuan (Rp)</label><input id="ns-hpp" class="input mono money-input" type="text" inputmode="numeric" value="2.000" /></div>
       `,
       `<button type="button" class="btn btn-primary" id="btn-save-ns">Tambah Item</button>`
     );
@@ -1047,11 +1183,11 @@
           satuan: document.getElementById('ns-satuan').value.trim(),
           stok_awal: Number(document.getElementById('ns-awal').value) || 0,
           min_alert: Number(document.getElementById('ns-min').value) || 5,
-          hpp_satuan: Number(document.getElementById('ns-hpp').value) || 0
+          hpp_satuan: parseMoney(document.getElementById('ns-hpp').value)
         });
         closeModal();
         toast('Item stok baru ditambahkan.', 'success');
-        await loadBootstrap();
+        loadBootstrap(false, true);
       } catch (err) { toast(err.message, 'error'); }
     };
   }
@@ -1129,7 +1265,7 @@
         try {
           await window.GeprekAPI.call('delete_shopping', { id_belanja: btn.dataset.delShop });
           toast('Item belanja dihapus.');
-          await loadBootstrap();
+          loadBootstrap(false, true);
         } catch (err) { toast(err.message, 'error'); }
       };
     });
@@ -1165,14 +1301,14 @@
           <div class="field"><label>Jumlah</label><input id="sh-qty" class="input mono" type="number" step="0.5" value="1" /></div>
           <div class="field"><label>Satuan</label><input id="sh-sat" class="input" value="kg" placeholder="kg / ikat / renceng / pack" /></div>
         </div>
-        <div class="field"><label>Estimasi / Harga Beli (Rp)</label><input id="sh-harga" class="input mono" type="number" step="1000" value="0" /></div>
+        <div class="field"><label>Estimasi / Harga Beli (Rp)</label><input id="sh-harga" class="input mono money-input" type="text" inputmode="numeric" value="" placeholder="0" /></div>
         <div class="field"><label>Catatan</label><input id="sh-note" class="input" placeholder="Opsional (misal: Pasar Angso Duo)" /></div>
       `,
       `<button type="button" class="btn btn-primary" id="btn-save-sh">Simpan</button>`
     );
 
     document.getElementById('btn-save-sh').onclick = async () => {
-      const harga = Number(document.getElementById('sh-harga').value) || 0;
+      const harga = parseMoney(document.getElementById('sh-harga').value);
       const status = document.getElementById('sh-status').value;
       try {
         await window.GeprekAPI.call('add_shopping', {
@@ -1187,7 +1323,7 @@
         });
         closeModal();
         toast('Bahan pokok disimpan.', 'success');
-        await loadBootstrap();
+        loadBootstrap(false, true);
       } catch (err) { toast(err.message, 'error'); }
     };
   }
@@ -1202,7 +1338,7 @@
         </p>
         <div class="field">
           <label>Harga Aktual Dibayar (Rp)</label>
-          <input id="cs-harga" class="input mono" type="number" step="500" value="${Number(item.estimasi_harga) || 0}" />
+          <input id="cs-harga" class="input mono money-input" type="text" inputmode="numeric" value="${formatDigits(item.estimasi_harga || 0)}" />
         </div>
         <div class="field">
           <label>Catatan (Opsional)</label>
@@ -1216,12 +1352,12 @@
       try {
         await window.GeprekAPI.call('complete_shopping', {
           id_belanja: item.id_belanja,
-          harga_aktual: Number(document.getElementById('cs-harga').value) || 0,
+          harga_aktual: parseMoney(document.getElementById('cs-harga').value),
           catatan: document.getElementById('cs-note').value.trim()
         });
         closeModal();
         toast('Belanja bahan pokok tercatat ke pengeluaran modal!', 'success');
-        await loadBootstrap();
+        loadBootstrap(false, true);
       } catch (err) { toast(err.message, 'error'); }
     };
   }
@@ -1393,7 +1529,7 @@
         </div>
         <div class="form-grid-2">
           <div class="field"><label>Kategori</label><input id="fin-kat" class="input" value="Operasional Lapak" /></div>
-          <div class="field"><label>Nominal (Rp)</label><input id="fin-nom" class="input mono" type="number" step="1000" value="0" /></div>
+          <div class="field"><label>Nominal (Rp)</label><input id="fin-nom" class="input mono money-input" type="text" inputmode="numeric" value="" placeholder="0" /></div>
         </div>
         <div class="field"><label>Keterangan</label><input id="fin-ket" class="input" placeholder="Contoh: Isi ulang Gas 3kg 2 tabung" /></div>
       `,
@@ -1405,12 +1541,12 @@
         await window.GeprekAPI.call('add_finance', {
           tipe: document.getElementById('fin-tipe').value,
           kategori: document.getElementById('fin-kat').value.trim(),
-          nominal: Number(document.getElementById('fin-nom').value) || 0,
+          nominal: parseMoney(document.getElementById('fin-nom').value),
           keterangan: document.getElementById('fin-ket').value.trim()
         });
         closeModal();
         toast('Catatan keuangan tersimpan.', 'success');
-        await loadBootstrap();
+        loadBootstrap(false, true);
       } catch (err) { toast(err.message, 'error'); }
     };
   }
@@ -1484,7 +1620,7 @@
         try {
           await window.GeprekAPI.call('void_sale', { id_transaksi: btn.dataset.void, alasan: reason || 'Batal pesanan' });
           toast('Transaksi dibatalkan & stok dikembalikan.', 'success');
-          await loadBootstrap();
+          loadBootstrap(false, true);
         } catch (err) { toast(err.message, 'error'); }
       };
     });
@@ -1584,6 +1720,25 @@
         </div>
       </div>
 
+      <!-- Kelola Kategori Menu -->
+      <div class="card" style="margin-bottom:20px;">
+        <div class="card-header">
+          <h3>Kategori Menu (${state.kategori.length})</h3>
+          <button type="button" id="btn-add-cat" class="btn btn-outline btn-sm">+ Tambah Kategori</button>
+        </div>
+        <div class="card-pad">
+          <div class="cat-manager-list">
+            ${(state.kategori || []).map(k => `
+              <div class="cat-chip-item">
+                <span>${esc(k.nama_kategori)}</span>
+                <button type="button" data-edit-cat="${esc(k.id_kategori)}" title="Edit nama kategori">Edit</button>
+                <button type="button" data-del-cat="${esc(k.id_kategori)}" title="Hapus kategori" style="color:var(--crimson-700);">&times;</button>
+              </div>
+            `).join('') || '<span style="color:var(--ink-400); font-size:13px;">Belum ada kategori tersimpan.</span>'}
+          </div>
+        </div>
+      </div>
+
       <!-- Kelola Daftar Menu -->
       <div class="card">
         <div class="card-header">
@@ -1608,9 +1763,10 @@
                     ${!Number(m.potong_ayam_terpakai) && !m.link_stok_id ? '<span style="color:var(--ink-400);">-</span>' : ''}
                   </td>
                   <td><span class="badge ${m.aktif !== 'TIDAK' ? 'badge-green' : 'badge-neutral'}">${m.aktif !== 'TIDAK' ? 'Aktif' : 'Nonaktif'}</span></td>
-                  <td class="text-right">
+                  <td class="text-right" style="white-space:nowrap;">
                     <button type="button" class="btn btn-outline btn-sm" data-edit-menu="${esc(m.id_menu)}">Edit</button>
-                    <button type="button" class="btn btn-ghost btn-sm" data-toggle-menu="${esc(m.id_menu)}">${m.aktif !== 'TIDAK' ? 'Nonaktifkan' : 'Aktifkan'}</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-toggle-menu="${esc(m.id_menu)}">${m.aktif !== 'TIDAK' ? 'Off' : 'On'}</button>
+                    <button type="button" class="btn btn-danger-soft btn-sm" data-remove-menu="${esc(m.id_menu)}">Hapus</button>
                   </td>
                 </tr>
               `).join('')}
@@ -1666,7 +1822,13 @@
           lebar_kertas: String(Number(document.getElementById('out-width').value) || 58),
           logo_base64: document.getElementById('prof-logo-data').value
         });
-        if (res.profil) syncProfileToLocal(res.profil);
+        if (res.profil) {
+          syncProfileToLocal(res.profil);
+          // Perbarui juga cache bootstrap agar tidak kembali ke logo lama
+          const c = window.GeprekAPI.getCachedBootstrap();
+          if (c) { c.profil = res.profil; window.GeprekAPI.saveCachedBootstrap(c); }
+          renderPengaturanTab(container);
+        }
         toast('Profil usaha & logo tersimpan ke Google Sheets!', 'success');
       } catch (err) {
         toast(err.message, 'error');
@@ -1728,15 +1890,82 @@
       };
     });
 
-    container.querySelectorAll('[data-toggle-menu]').forEach(btn => {
-      btn.onclick = async () => {
-        try {
-          await window.GeprekAPI.call('delete_menu', { id_menu: btn.dataset.toggleMenu });
-          toast('Status menu diperbarui.', 'success');
-          await loadBootstrap();
-        } catch (err) { toast(err.message, 'error'); }
+    const btnAddCat = document.getElementById('btn-add-cat');
+    if (btnAddCat) btnAddCat.onclick = () => openCategoryModal(null);
+
+    container.querySelectorAll('[data-edit-cat]').forEach(btn => {
+      btn.onclick = () => {
+        const k = state.kategori.find(x => x.id_kategori === btn.dataset.editCat);
+        if (k) openCategoryModal(k);
       };
     });
+
+    container.querySelectorAll('[data-del-cat]').forEach(btn => {
+      btn.onclick = async () => {
+        const k = state.kategori.find(x => x.id_kategori === btn.dataset.delCat);
+        if (!confirm('Hapus kategori "' + (k ? k.nama_kategori : '') + '"?')) return;
+        state.kategori = state.kategori.filter(x => x.id_kategori !== btn.dataset.delCat);
+        renderPengaturanTab(container);
+        try {
+          await window.GeprekAPI.call('delete_category', { id_kategori: btn.dataset.delCat });
+          toast('Kategori dihapus.', 'success');
+          loadBootstrap(false, true);
+        } catch (err) { toast(err.message, 'error'); loadBootstrap(false, true); }
+      };
+    });
+
+    container.querySelectorAll('[data-toggle-menu]').forEach(btn => {
+      btn.onclick = async () => {
+        const m = state.menu.find(x => x.id_menu === btn.dataset.toggleMenu);
+        if (m) m.aktif = (m.aktif === 'TIDAK') ? 'YA' : 'TIDAK';
+        renderPengaturanTab(container);
+        try {
+          await window.GeprekAPI.call('delete_menu', { id_menu: btn.dataset.toggleMenu });
+          loadBootstrap(false, true);
+        } catch (err) { toast(err.message, 'error'); loadBootstrap(false, true); }
+      };
+    });
+
+    container.querySelectorAll('[data-remove-menu]').forEach(btn => {
+      btn.onclick = async () => {
+        const m = state.menu.find(x => x.id_menu === btn.dataset.removeMenu);
+        if (!confirm('Hapus permanen menu "' + (m ? m.nama_menu : '') + '" dari Google Sheets?')) return;
+        state.menu = state.menu.filter(x => x.id_menu !== btn.dataset.removeMenu);
+        renderPengaturanTab(container);
+        try {
+          await window.GeprekAPI.call('remove_menu', { id_menu: btn.dataset.removeMenu });
+          toast('Menu dihapus permanen.', 'success');
+          loadBootstrap(false, true);
+        } catch (err) { toast(err.message, 'error'); loadBootstrap(false, true); }
+      };
+    });
+  }
+
+  function openCategoryModal(k) {
+    openModal(
+      k ? 'Edit Kategori Menu' : 'Tambah Kategori Menu',
+      `
+        <div class="field">
+          <label>Nama Kategori</label>
+          <input id="cat-nama-inp" class="input" value="${esc(k ? k.nama_kategori : '')}" placeholder="Contoh: Paket Hemat / Minuman Dingin" />
+        </div>
+      `,
+      `<button type="button" class="btn btn-primary" id="btn-save-cat-modal">Simpan Kategori</button>`
+    );
+
+    document.getElementById('btn-save-cat-modal').onclick = async () => {
+      const nama = document.getElementById('cat-nama-inp').value.trim();
+      if (!nama) { toast('Nama kategori wajib diisi.', 'error'); return; }
+      try {
+        await window.GeprekAPI.call('save_category', {
+          id_kategori: k ? k.id_kategori : '',
+          nama_kategori: nama
+        });
+        closeModal();
+        toast(k ? 'Kategori diperbarui.' : 'Kategori baru ditambahkan.', 'success');
+        loadBootstrap(false, true);
+      } catch (err) { toast(err.message, 'error'); }
+    };
   }
 
   function openMenuFormModal(m) {
@@ -1764,12 +1993,12 @@
         <div class="field">
           <label>Kategori</label>
           <select id="mf-kat" class="select">
-            ${['Paket Geprek', 'Ayam Satuan', 'Minuman Saset', 'Tambahan'].map(c => `<option ${m && m.kategori === c ? 'selected' : ''}>${c}</option>`).join('')}
+            ${getAllCategoryNames().map(c => `<option value="${esc(c)}" ${m && m.kategori === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
           </select>
         </div>
         <div class="form-grid-2">
-          <div class="field"><label>Harga Jual (Rp)</label><input id="mf-harga" class="input mono" type="number" step="500" value="${m ? m.harga_jual : 15000}" /></div>
-          <div class="field"><label>Estimasi HPP (Rp)</label><input id="mf-hpp" class="input mono" type="number" step="500" value="${m ? m.hpp_estimasi : 9000}" /></div>
+          <div class="field"><label>Harga Jual (Rp)</label><input id="mf-harga" class="input mono money-input" type="text" inputmode="numeric" value="${formatDigits(m ? m.harga_jual : 15000)}" /></div>
+          <div class="field"><label>Estimasi HPP (Rp)</label><input id="mf-hpp" class="input mono money-input" type="text" inputmode="numeric" value="${formatDigits(m ? m.hpp_estimasi : 9000)}" /></div>
         </div>
         <div class="form-grid-2">
           <div class="field"><label>Potong Ayam Terpakai</label><input id="mf-ayam" class="input mono" type="number" min="0" value="${m ? m.potong_ayam_terpakai : 1}" /></div>
@@ -1807,8 +2036,8 @@
           id_menu: m ? m.id_menu : '',
           nama_menu: document.getElementById('mf-nama').value.trim(),
           kategori: document.getElementById('mf-kat').value,
-          harga_jual: Number(document.getElementById('mf-harga').value) || 0,
-          hpp_estimasi: Number(document.getElementById('mf-hpp').value) || 0,
+          harga_jual: parseMoney(document.getElementById('mf-harga').value),
+          hpp_estimasi: parseMoney(document.getElementById('mf-hpp').value),
           potong_ayam_terpakai: Number(document.getElementById('mf-ayam').value) || 0,
           link_stok_id: link,
           saset_terpakai: link ? 1 : 0,
@@ -1817,7 +2046,7 @@
         });
         closeModal();
         toast('Menu berhasil disimpan.', 'success');
-        await loadBootstrap();
+        loadBootstrap(false, true);
       } catch (err) { toast(err.message, 'error'); }
     };
   }
@@ -1888,7 +2117,7 @@
           text: `[${r.doc_type || 'SCAN'}] ${r.toko_atau_judul ? r.toko_atau_judul + ' — ' : ''}${r.ringkasan || 'Foto berhasil dibaca.'}`,
           executed: r.saved || []
         });
-        if (r.saved && r.saved.length) await loadBootstrap();
+        if (r.saved && r.saved.length) loadBootstrap(false, true);
       } catch (err) {
         state.aiMessages.push({ role: 'bot', text: 'Gagal scan foto: ' + err.message, executed: [] });
       } finally {
@@ -1908,7 +2137,7 @@
     try {
       const res = await window.GeprekAPI.call('ai_chat', { message: text });
       state.aiMessages.push({ role: 'bot', text: res.reply, executed: res.executed || [] });
-      if (res.executed && res.executed.length) await loadBootstrap();
+      if (res.executed && res.executed.length) loadBootstrap(false, true);
     } catch (err) {
       state.aiMessages.push({ role: 'bot', text: 'Error AI: ' + err.message, executed: [] });
     } finally {

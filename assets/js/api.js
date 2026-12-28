@@ -48,6 +48,8 @@ window.GeprekAPI = (function () {
     localStorage.removeItem(STORAGE_USER_KEY);
   }
 
+  const STORAGE_CACHE_KEY = 'geprek_bootstrap_cache_v1';
+
   function getOutletMeta() {
     const cfg = window.GEPREK_CONFIG || {};
     try {
@@ -57,8 +59,12 @@ window.GeprekAPI = (function () {
         subtitle: saved.subtitle || cfg.OUTLET_SUBTITLE || 'Jambi',
         address: saved.address || cfg.OUTLET_ADDRESS || 'Kota Jambi, Provinsi Jambi',
         phone: saved.phone || cfg.OUTLET_PHONE || '',
+        instagram: saved.instagram || '',
+        hours: saved.hours || '',
+        tagline: saved.tagline || '',
         footer: saved.footer || cfg.RECEIPT_FOOTER || 'Terima kasih sudah jajan!',
-        printerWidth: Number(saved.printerWidth || cfg.DEFAULT_PRINTER_WIDTH || 58)
+        printerWidth: Number(saved.printerWidth || cfg.DEFAULT_PRINTER_WIDTH || 58),
+        logo: saved.logo || ''
       };
     } catch (e) {
       return {
@@ -66,14 +72,35 @@ window.GeprekAPI = (function () {
         subtitle: 'Jambi',
         address: 'Kota Jambi',
         phone: '',
+        instagram: '',
+        hours: '',
+        tagline: '',
         footer: 'Terima kasih!',
-        printerWidth: 58
+        printerWidth: 58,
+        logo: ''
       };
     }
   }
 
   function saveOutletMeta(meta) {
     localStorage.setItem(STORAGE_OUTLET_KEY, JSON.stringify(meta));
+  }
+
+  function getCachedBootstrap() {
+    try {
+      const raw = localStorage.getItem(STORAGE_CACHE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+
+  function saveCachedBootstrap(data) {
+    try {
+      localStorage.setItem(STORAGE_CACHE_KEY, JSON.stringify(data));
+    } catch (e) {}
+  }
+
+  function clearCachedBootstrap() {
+    localStorage.removeItem(STORAGE_CACHE_KEY);
   }
 
   async function call(action, payload = {}, options = {}) {
@@ -134,6 +161,9 @@ window.GeprekAPI = (function () {
     clearSession,
     getOutletMeta,
     saveOutletMeta,
+    getCachedBootstrap,
+    saveCachedBootstrap,
+    clearCachedBootstrap,
     call
   };
 })();
