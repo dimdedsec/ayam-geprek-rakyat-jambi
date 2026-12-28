@@ -1,6 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # ============================================================================
 # TERMUX 1-SYNTAX DEPLOY & MAINTENANCE — AYAM GEPREK RAKYAT JAMBI
+# Auth: GitHub Fine-Grained Personal Access Token (github_pat_...)
 # GitHub Pages: https://dimdedsec.github.io/ayam-geprek-rakyat-jambi/
 # ============================================================================
 set -euo pipefail
@@ -9,6 +10,7 @@ GITHUB_USER="dimdedsec"
 REPO_NAME="ayam-geprek-rakyat-jambi"
 REPO_URL="https://github.com/${GITHUB_USER}/${REPO_NAME}.git"
 REPO_DIR="${HOME}/${REPO_NAME}"
+CRED_FILE="${HOME}/.git-credentials"
 DOWNLOAD_DIR="${HOME}/storage/downloads"
 [ -d "$DOWNLOAD_DIR" ] || DOWNLOAD_DIR="/sdcard/Download"
 
@@ -20,6 +22,50 @@ NC='\033[0m'
 log_ok()   { echo -e "${GREEN}[OK]${NC} $1"; }
 log_warn() { echo -e "${YELLOW}[INFO]${NC} $1"; }
 log_err()  { echo -e "${RED}[ERROR]${NC} $1"; }
+
+setup_github_fine_grained_token() {
+  local force_prompt="${1:-0}"
+
+  # Pastikan git user.name & user.email sudah terisi agar commit tidak gagal di Termux baru
+  if [ -z "$(git config --global user.name || true)" ]; then
+    git config --global user.name "${GITHUB_USER}"
+  fi
+  if [ -z "$(git config --global user.email || true)" ]; then
+    git config --global user.email "${GITHUB_USER}@users.noreply.github.com"
+  fi
+  git config --global credential.helper store
+
+  # Jika sudah ada token tersimpan dan bukan mode ganti token, langsung pakai
+  if [ "$force_prompt" != "1" ] && [ -f "$CRED_FILE" ] && grep -q "https://${GITHUB_USER}:.*@github.com" "$CRED_FILE"; then
+    log_ok "GitHub Fine-Grained Token sudah tersimpan aman di ${CRED_FILE}."
+    return 0
+  fi
+
+  local token="${GITHUB_TOKEN:-}"
+  if [ -z "$token" ]; then
+    echo ""
+    log_warn "Masukkan GitHub Fine-Grained Token (dimulai dengan github_pat_...)"
+    log_warn "Pastikan izin token: Repository '${REPO_NAME}' -> Contents: Read and write."
+    read -rsp "Fine-Grained Token (tidak tampil saat diketik): " token
+    echo ""
+  fi
+
+  token="$(echo -n "$token" | tr -d '[:space:]')"
+  if [ -z "$token" ]; then
+    log_err "Token kosong. Setup dibatalkan."
+    exit 1
+  fi
+
+  touch "$CRED_FILE"
+  chmod 600 "$CRED_FILE"
+  # Hapus entri lama github.com untuk user ini lalu simpan token baru
+  grep -v "@github.com" "$CRED_FILE" > "${CRED_FILE}.tmp" || true
+  echo "https://${GITHUB_USER}:${token}@github.com" >> "${CRED_FILE}.tmp"
+  mv "${CRED_FILE}.tmp" "$CRED_FILE"
+  chmod 600 "$CRED_FILE"
+
+  log_ok "Fine-Grained Token disimpan aman (chmod 600) di ~/.git-credentials (tidak ikut ter-push ke GitHub)."
+}
 
 install_alias() {
   local fn_block='
@@ -74,7 +120,6 @@ extract_zip_into_repo() {
   cp -rf "${src_root}/." "${REPO_DIR}/"
 
   if [ -n "$cfg_backup" ] && [ -f "$cfg_backup" ]; then
-    # Pertahankan DEFAULT_API_URL dari config lama jika sudah diisi
     local old_url
     old_url=$(grep -oE 'DEFAULT_API_URL:\s*"[^"]+"' "$cfg_backup" | head -n 1 || true)
     if [ -n "$old_url" ] && [ "$old_url" != 'DEFAULT_API_URL: ""' ]; then
@@ -91,6 +136,9 @@ push_repo() {
   local commit_msg="${1:-Update Ayam Geprek Rakyat Jambi ($(date '+%Y-%m-%d %H:%M'))}"
   cd "$REPO_DIR"
 
+  # Pastikan Fine-Grained Token sudah terpasang
+  setup_github_fine_grained_token 0
+
   if [ ! -d ".git" ]; then
     git init -b main
     git remote add origin "$REPO_URL"
@@ -104,7 +152,7 @@ push_repo() {
   else
     git commit -m "$commit_msg"
     git push -u origin main
-    log_ok "Berhasil push ke GitHub! Web akan live di:"
+    log_ok "Berhasil push ke GitHub via Fine-Grained Token! Web akan live di:"
     echo "   https://${GITHUB_USER}.github.io/${REPO_NAME}/"
   fi
 
@@ -117,7 +165,7 @@ push_repo() {
 
 case "${1:-}" in
   --init)
-    log_warn "Memulai setup awal Termux untuk ${REPO_NAME}..."
+    log_warn "Memulai setup awal Termux untuk ${REPO_NAME} (Fine-Grained GitHub Token)..."
     pkg install -y git unzip >/dev/null 2>&1 || true
     mkdir -p "$REPO_DIR"
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -125,15 +173,26 @@ case "${1:-}" in
       cp -rf "${SCRIPT_DIR}/." "${REPO_DIR}/"
     fi
     chmod +x "${REPO_DIR}/scripts/termux-deploy.sh"
+    setup_github_fine_grained_token 0
     install_alias
     push_repo "Initial deploy: Ayam Geprek Rakyat Jambi POS & UMKM"
     echo ""
     log_ok "SELESAI! Jalankan 'source ~/.bashrc' sekali. Untuk update selanjutnya cukup ketik:"
     echo "   geprek-update"
+    echo "   (Jika token kedaluwarsa, perbarui dengan: geprek-update --set-token)"
+    ;;
+
+  --set-token)
+    setup_github_fine_grained_token 1
     ;;
 
   --sync)
     shift || true
+    if [ "${1:-}" = "--set-token" ]; then
+      setup_github_fine_grained_token 1
+      exit 0
+    fi
+
     ZIP_ARG=""
     MSG_ARG=""
     if [ -n "${1:-}" ] && [[ "${1:-}" == *.zip ]]; then
@@ -155,7 +214,8 @@ case "${1:-}" in
 
   *)
     echo "Penggunaan:"
-    echo "  Setup awal & pasang fungsi 1-syntax : bash scripts/termux-deploy.sh --init"
-    echo "  Maintenance 1-syntax (setelah init) : geprep-update -> geprek-update [pesan atau path.zip]"
+    echo "  Setup awal (minta Fine-Grained Token): bash scripts/termux-deploy.sh --init"
+    echo "  Ganti Fine-Grained Token             : bash scripts/termux-deploy.sh --set-token"
+    echo "  Maintenance 1-syntax (setelah init)  : geprek-update [pesan atau path.zip]"
     ;;
 esac
