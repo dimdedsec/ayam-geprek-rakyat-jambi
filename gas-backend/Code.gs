@@ -543,9 +543,13 @@ function handleLoginStep1_(payload) {
   );
 
   if (!sent) {
+    const lastErr = PropertiesService.getScriptProperties().getProperty('LAST_TG_ERROR') || '';
+    const hint = (lastErr.indexOf('initiate') !== -1 || lastErr.indexOf('chat not found') !== -1)
+      ? 'Buka bot Telegram Anda lalu tekan tombol START (/start) terlebih dahulu!'
+      : (lastErr || 'Pastikan TELEGRAM_BOT_TOKEN dan TELEGRAM_ALLOWED_CHAT_IDS (angka) benar.');
     return {
       ok: false,
-      error: 'Gagal mengirim kode 2FA ke Telegram. Pastikan TELEGRAM_BOT_TOKEN dan TELEGRAM_ALLOWED_CHAT_IDS benar.'
+      error: 'Gagal mengirim kode 2FA ke Telegram: ' + hint
     };
   }
 
@@ -1799,9 +1803,23 @@ function notifyAdmins_(htmlMessage) {
   return anySent;
 }
 
+function testTelegram2FA() {
+  const props = PropertiesService.getScriptProperties();
+  const token = props.getProperty('TELEGRAM_BOT_TOKEN') || '';
+  const ids = props.getProperty('TELEGRAM_ALLOWED_CHAT_IDS') || '';
+  Logger.log('TELEGRAM_BOT_TOKEN terisi: ' + (token ? 'YA (' + token.slice(0, 8) + '...)' : 'TIDAK'));
+  Logger.log('TELEGRAM_ALLOWED_CHAT_IDS: ' + (ids || 'KOSONG'));
+  const ok = notifyAdmins_('✅ <b>Tes Koneksi Telegram 2FA Berhasil!</b>\nBot Ayam Geprek Rakyat Jambi siap mengirim OTP.');
+  Logger.log('Hasil kirim: ' + (ok ? 'BERHASIL' : 'GAGAL — ' + (props.getProperty('LAST_TG_ERROR') || 'Cek token & klik START di bot')));
+}
+
 function sendTelegram_(chatId, htmlText) {
-  const token = PropertiesService.getScriptProperties().getProperty('TELEGRAM_BOT_TOKEN');
-  if (!token) return false;
+  const props = PropertiesService.getScriptProperties();
+  const token = props.getProperty('TELEGRAM_BOT_TOKEN');
+  if (!token) {
+    props.setProperty('LAST_TG_ERROR', 'TELEGRAM_BOT_TOKEN kosong di ScriptProperties');
+    return false;
+  }
   try {
     const res = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/sendMessage', {
       method: 'post',
@@ -1814,8 +1832,21 @@ function sendTelegram_(chatId, htmlText) {
       }),
       muteHttpExceptions: true
     });
-    return res.getResponseCode() === 200;
+    const code = res.getResponseCode();
+    if (code === 200) {
+      props.deleteProperty('LAST_TG_ERROR');
+      return true;
+    }
+    let desc = res.getContentText();
+    try {
+      const j = JSON.parse(desc);
+      if (j && j.description) desc = j.description;
+    } catch (e) {}
+    props.setProperty('LAST_TG_ERROR', 'HTTP ' + code + ': ' + desc);
+    Logger.log('Telegram sendMessage error: ' + desc);
+    return false;
   } catch (e) {
+    props.setProperty('LAST_TG_ERROR', String(e.message || e));
     return false;
   }
 }
