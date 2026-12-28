@@ -279,6 +279,51 @@
     bd.classList.toggle('open', shouldOpen);
   }
 
+  async function withBusyButton(btn, busyText, asyncFn) {
+    if (btn && btn.dataset.busy === '1') return;
+    const origText = btn ? btn.textContent : '';
+    if (btn) {
+      btn.dataset.busy = '1';
+      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
+      if (busyText) btn.textContent = busyText;
+    }
+    try {
+      return await asyncFn();
+    } finally {
+      if (btn && document.body.contains(btn)) {
+        btn.dataset.busy = '0';
+        btn.disabled = false;
+        btn.removeAttribute('aria-busy');
+        if (busyText) btn.textContent = origText;
+      }
+    }
+  }
+
+  function resetAppState() {
+    state.activeTab = 'pos';
+    state.role = 'KASIR';
+    state.userName = '';
+    state.activeShift = null;
+    state.users = [];
+    state.keuangan = [];
+    state.report = null;
+    state.auditLogs = [];
+    state.shifts = [];
+    state.telegramSettings = null;
+    state.transaksi = [];
+    state.belanja = [];
+    state.logStok = [];
+    state.cart = [];
+    state.discount = 0;
+    state.cashReceived = 0;
+    state.mobileCartOpen = false;
+    closeModal();
+    toggleDrawer(false);
+    const tc = document.getElementById('tab-content');
+    if (tc) tc.innerHTML = '';
+  }
+
   /* ========================================================================
    * INITIALIZATION & AUTHENTICATION FLOW
    * ======================================================================== */
@@ -383,8 +428,11 @@
           document.getElementById('login-otp').focus();
           toast('Kode 2FA 6 digit dikirim ke Telegram Anda.', 'success');
         } else if (res.token) {
+          resetAppState();
+          window.GeprekAPI.clearCachedBootstrap();
           window.GeprekAPI.setSession(res.token, res.user, state.rememberSession);
           showAppView();
+          switchTab('pos');
           loadBootstrap(false, true);
         }
       } catch (err) {
@@ -408,9 +456,12 @@
           otp
         }, { public: true });
 
+        resetAppState();
+        window.GeprekAPI.clearCachedBootstrap();
         window.GeprekAPI.setSession(res.token, res.user, state.rememberSession);
         document.getElementById('login-password').value = '';
         showAppView();
+        switchTab('pos');
         toast('Login berhasil. Selamat bekerja!', 'success');
         loadBootstrap(false, true);
       } catch (err) {
@@ -461,8 +512,7 @@
     const doLogout = () => {
       window.GeprekAPI.clearSession();
       window.GeprekAPI.clearCachedBootstrap();
-      state.role = 'OWNER';
-      state.userName = '';
+      resetAppState();
       showAuthView();
       toast('Anda telah keluar dari sesi.');
     };
@@ -492,6 +542,8 @@
 
     window.addEventListener('printer:status', updatePrinterPill);
     window.addEventListener('geprek:unauthorized', (e) => {
+      window.GeprekAPI.clearCachedBootstrap();
+      resetAppState();
       showAuthView();
       toast(e.detail || 'Sesi berakhir. Silakan login ulang.', 'error');
     });
@@ -640,6 +692,9 @@
   }
 
   function renderCurrentTab() {
+    if (!isOwner() && ['laporan', 'audit', 'ai', 'pengaturan'].includes(state.activeTab)) {
+      state.activeTab = 'pos';
+    }
     const container = document.getElementById('tab-content');
     const fab = document.getElementById('mobile-cart-fab');
     if (fab) fab.classList.toggle('hidden', state.activeTab !== 'pos');
@@ -1031,8 +1086,12 @@
     }
 
     const btn = document.getElementById('btn-checkout');
-    btn.disabled = true;
-    btn.textContent = 'Menyimpan transaksi...';
+    if (btn && btn.dataset.busy === '1') return;
+    if (btn) {
+      btn.dataset.busy = '1';
+      btn.disabled = true;
+      btn.textContent = 'Menyimpan transaksi...';
+    }
 
     try {
       const res = await window.GeprekAPI.call('create_sale', {
@@ -1057,8 +1116,11 @@
       loadBootstrap(false, true);
     } catch (err) {
       toast(err.message, 'error');
-      btn.disabled = false;
-      btn.textContent = 'Bayar & Cetak Struk';
+      if (btn) {
+        btn.dataset.busy = '0';
+        btn.disabled = false;
+        btn.textContent = 'Bayar & Cetak Struk';
+      }
     }
   }
 
@@ -1418,21 +1480,21 @@
     `;
 
     container.querySelectorAll('[data-quick-ayam]').forEach(btn => {
-      btn.onclick = () => quickAdjustStock('STK-AYAM-01', Number(btn.dataset.quickAyam), 'Batch cepat dari Web');
+      btn.onclick = () => withBusyButton(btn, '...', () => quickAdjustStock('STK-AYAM-01', Number(btn.dataset.quickAyam), 'Batch cepat dari Web'));
     });
 
     const opnameBtn = document.getElementById('btn-opname-ayam');
     if (opnameBtn && ayam) opnameBtn.onclick = () => openAdjustStockModal(ayam);
 
     container.querySelectorAll('[data-quick-bakar]').forEach(btn => {
-      btn.onclick = () => quickAdjustStock('STK-AYAM-BAKAR-01', Number(btn.dataset.quickBakar), 'Batch ayam bakar dari Web');
+      btn.onclick = () => withBusyButton(btn, '...', () => quickAdjustStock('STK-AYAM-BAKAR-01', Number(btn.dataset.quickBakar), 'Batch ayam bakar dari Web'));
     });
 
     const opnameBakarBtn = document.getElementById('btn-opname-bakar');
     if (opnameBakarBtn && ayamBakar) opnameBakarBtn.onclick = () => openAdjustStockModal(ayamBakar);
 
     container.querySelectorAll('[data-quick-stok]').forEach(btn => {
-      btn.onclick = () => quickAdjustStock(btn.dataset.quickStok, Number(btn.dataset.delta), 'Restock cepat');
+      btn.onclick = () => withBusyButton(btn, '...', () => quickAdjustStock(btn.dataset.quickStok, Number(btn.dataset.delta), 'Restock cepat'));
     });
 
     container.querySelectorAll('[data-edit-stok]').forEach(btn => {
@@ -1540,7 +1602,7 @@
       `<button type="button" class="btn btn-primary" id="btn-save-adj">Simpan Stok</button>`
     );
 
-    document.getElementById('btn-save-adj').onclick = async () => {
+    document.getElementById('btn-save-adj').onclick = (e) => withBusyButton(e.currentTarget, 'Menyimpan...', async () => {
       const mode = document.getElementById('adj-mode').value;
       const qty = Number(document.getElementById('adj-qty').value) || 0;
       const note = document.getElementById('adj-note').value.trim();
@@ -1554,7 +1616,7 @@
         toast('Stok berhasil diperbarui.', 'success');
         loadBootstrap(false, true);
       } catch (err) { toast(err.message, 'error'); }
-    };
+    });
   }
 
   function openNewStockItemModal() {
@@ -1581,7 +1643,7 @@
       `<button type="button" class="btn btn-primary" id="btn-save-ns">Tambah Item</button>`
     );
 
-    document.getElementById('btn-save-ns').onclick = async () => {
+    document.getElementById('btn-save-ns').onclick = (e) => withBusyButton(e.currentTarget, 'Menyimpan...', async () => {
       try {
         await window.GeprekAPI.call('add_stock_item', {
           nama_item: document.getElementById('ns-nama').value.trim(),
@@ -1595,7 +1657,7 @@
         toast('Item stok baru ditambahkan.', 'success');
         loadBootstrap(false, true);
       } catch (err) { toast(err.message, 'error'); }
-    };
+    });
   }
 
   /* ========================================================================
@@ -1713,7 +1775,7 @@
       `<button type="button" class="btn btn-primary" id="btn-save-sh">Simpan</button>`
     );
 
-    document.getElementById('btn-save-sh').onclick = async () => {
+    document.getElementById('btn-save-sh').onclick = (e) => withBusyButton(e.currentTarget, 'Menyimpan...', async () => {
       const harga = parseMoney(document.getElementById('sh-harga').value);
       const status = document.getElementById('sh-status').value;
       try {
@@ -1731,7 +1793,7 @@
         toast('Bahan pokok disimpan.', 'success');
         loadBootstrap(false, true);
       } catch (err) { toast(err.message, 'error'); }
-    };
+    });
   }
 
   function openCompleteShoppingModal(item) {
@@ -1754,7 +1816,7 @@
       `<button type="button" class="btn btn-success" id="btn-confirm-cs">Simpan &amp; Masukkan ke Modal</button>`
     );
 
-    document.getElementById('btn-confirm-cs').onclick = async () => {
+    document.getElementById('btn-confirm-cs').onclick = (e) => withBusyButton(e.currentTarget, 'Menyimpan...', async () => {
       try {
         await window.GeprekAPI.call('complete_shopping', {
           id_belanja: item.id_belanja,
@@ -1765,7 +1827,7 @@
         toast('Belanja bahan pokok tercatat ke pengeluaran modal!', 'success');
         loadBootstrap(false, true);
       } catch (err) { toast(err.message, 'error'); }
-    };
+    });
   }
 
   /* ========================================================================
@@ -1956,7 +2018,7 @@
       `<button type="button" class="btn btn-primary" id="btn-save-fin">Simpan Catatan</button>`
     );
 
-    document.getElementById('btn-save-fin').onclick = async () => {
+    document.getElementById('btn-save-fin').onclick = (e) => withBusyButton(e.currentTarget, 'Menyimpan...', async () => {
       try {
         await window.GeprekAPI.call('add_finance', {
           tipe: document.getElementById('fin-tipe').value,
@@ -1968,7 +2030,7 @@
         toast('Catatan keuangan tersimpan.', 'success');
         loadBootstrap(false, true);
       } catch (err) { toast(err.message, 'error'); }
-    };
+    });
   }
 
   /* ========================================================================
@@ -2521,6 +2583,8 @@
         });
         toast('Kata sandi diubah. Silakan login ulang.', 'success');
         window.GeprekAPI.clearSession();
+        window.GeprekAPI.clearCachedBootstrap();
+        resetAppState();
         showAuthView();
       } catch (err) { toast(err.message, 'error'); }
     };
@@ -2530,6 +2594,8 @@
       try {
         await window.GeprekAPI.call('logout_all');
         window.GeprekAPI.clearSession();
+        window.GeprekAPI.clearCachedBootstrap();
+        resetAppState();
         showAuthView();
         toast('Semua sesi perangkat berhasil dicabut.', 'success');
       } catch (err) { toast(err.message, 'error'); }
@@ -2611,6 +2677,8 @@
           await window.GeprekAPI.call('delete_user', { username: uname });
           toast('Akun "' + uname + '" dihapus & semua sesi dicabut.', 'success');
           window.GeprekAPI.clearSession();
+          window.GeprekAPI.clearCachedBootstrap();
+          resetAppState();
           showAuthView();
         } catch (err) { toast(err.message, 'error'); }
       };
@@ -2749,7 +2817,7 @@
       `<button type="button" class="btn btn-primary" id="btn-save-cat-modal">Simpan Kategori</button>`
     );
 
-    document.getElementById('btn-save-cat-modal').onclick = async () => {
+    document.getElementById('btn-save-cat-modal').onclick = (e) => withBusyButton(e.currentTarget, 'Menyimpan...', async () => {
       const nama = document.getElementById('cat-nama-inp').value.trim();
       if (!nama) { toast('Nama kategori wajib diisi.', 'error'); return; }
       try {
@@ -2761,7 +2829,7 @@
         toast(k ? 'Kategori diperbarui.' : 'Kategori baru ditambahkan.', 'success');
         loadBootstrap(false, true);
       } catch (err) { toast(err.message, 'error'); }
-    };
+    });
   }
 
   function openMenuFormModal(m) {
@@ -2826,7 +2894,7 @@
       document.getElementById('mf-foto-preview').innerHTML = '<span style="font-size:10px; color:rgba(255,255,255,0.6);">Foto</span>';
     };
 
-    document.getElementById('btn-save-mf').onclick = async () => {
+    document.getElementById('btn-save-mf').onclick = (e) => withBusyButton(e.currentTarget, 'Menyimpan...', async () => {
       const link = document.getElementById('mf-link').value;
       try {
         await window.GeprekAPI.call('save_menu', {
@@ -2845,7 +2913,7 @@
         toast('Menu berhasil disimpan.', 'success');
         loadBootstrap(false, true);
       } catch (err) { toast(err.message, 'error'); }
-    };
+    });
   }
 
   /* ========================================================================

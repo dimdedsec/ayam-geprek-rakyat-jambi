@@ -103,12 +103,25 @@ window.GeprekAPI = (function () {
     localStorage.removeItem(STORAGE_CACHE_KEY);
   }
 
+  const READ_ONLY_ACTIONS = new Set([
+    'ping', 'bootstrap', 'get_report', 'get_public_profile',
+    'verify_session', 'get_telegram_settings', 'list_users'
+  ]);
+  const inFlightMutations = new Map();
+
   async function call(action, payload = {}, options = {}) {
     const url = getApiUrl();
     if (!url) {
       throw new Error('URL Server Google Apps Script belum diatur. Klik "Atur Server" terlebih dahulu.');
     }
 
+    const isMutation = !READ_ONLY_ACTIONS.has(action);
+    const lockKey = isMutation ? (action + ':' + JSON.stringify(payload || {})) : '';
+    if (isMutation && inFlightMutations.has(lockKey)) {
+      return inFlightMutations.get(lockKey);
+    }
+
+    const execPromise = (async () => {
     const body = {
       action: action,
       payload: payload
@@ -150,6 +163,13 @@ window.GeprekAPI = (function () {
     }
 
     return json;
+    })();
+
+    if (isMutation) {
+      inFlightMutations.set(lockKey, execPromise);
+      execPromise.finally(() => { inFlightMutations.delete(lockKey); }).catch(() => {});
+    }
+    return execPromise;
   }
 
   return {
