@@ -263,9 +263,20 @@
       const labelName = state.userName ? ' • ' + state.userName : '';
       pill.textContent = (owner ? 'OWNER' : 'KASIR') + labelName;
     }
+    const btnMore = document.getElementById('btn-mobile-more');
+    if (btnMore) btnMore.classList.toggle('hidden', !owner);
     if (!owner && ownerOnlyTabs.includes(state.activeTab)) {
       state.activeTab = 'pos';
     }
+  }
+
+  function toggleDrawer(forceOpen) {
+    const sb = document.getElementById('app-sidebar');
+    const bd = document.getElementById('sidebar-backdrop');
+    if (!sb || !bd) return;
+    const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : !sb.classList.contains('drawer-open');
+    sb.classList.toggle('drawer-open', shouldOpen);
+    bd.classList.toggle('open', shouldOpen);
   }
 
   /* ========================================================================
@@ -430,12 +441,20 @@
     document.getElementById('btn-open-server-modal').onclick = openServerConfigModal;
     document.getElementById('btn-open-server-modal-inline').onclick = openServerConfigModal;
 
-    // Navigation (Sidebar + Mobile Bottom Nav)
+    // Navigation (Sidebar + Mobile Bottom Nav + Slide-Out Drawer)
     document.querySelectorAll('#sidebar-nav [data-tab], #mobile-nav [data-tab]').forEach(btn => {
       btn.addEventListener('click', () => {
+        toggleDrawer(false);
         switchTab(btn.dataset.tab);
       });
     });
+
+    const btnDrawer = document.getElementById('btn-toggle-drawer');
+    if (btnDrawer) btnDrawer.onclick = () => toggleDrawer();
+    const btnMobileMore = document.getElementById('btn-mobile-more');
+    if (btnMobileMore) btnMobileMore.onclick = () => toggleDrawer(true);
+    const sbBackdrop = document.getElementById('sidebar-backdrop');
+    if (sbBackdrop) sbBackdrop.onclick = () => toggleDrawer(false);
 
     document.getElementById('btn-refresh').onclick = () => loadBootstrap(true);
 
@@ -582,9 +601,14 @@
     }
     state.activeTab = tab;
     state.mobileCartOpen = false;
+    toggleDrawer(false);
     document.querySelectorAll('#sidebar-nav [data-tab], #mobile-nav [data-tab]').forEach(el => {
       el.classList.toggle('active', el.dataset.tab === tab);
     });
+    const btnMore = document.getElementById('btn-mobile-more');
+    if (btnMore) {
+      btnMore.classList.toggle('active', ['laporan', 'audit', 'ai', 'pengaturan'].includes(tab));
+    }
 
     const titles = {
       pos: ['Kasir Penjualan', 'Pilih menu, atur level pedas & cetak struk thermal Bluetooth'],

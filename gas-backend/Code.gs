@@ -660,7 +660,7 @@ function handleLoginStep1_(payload) {
     };
   }
 
-  logAudit_('LOGIN_STEP1', expectedUser, 'OTP_SENT', deviceInfo);
+  logAudit_('LOGIN_STEP1', matchedAccount.username, 'OTP_SENT', deviceInfo);
   return {
     ok: true,
     require_2fa: true,
