@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#991B1B" />
+  <title>Ayam Geprek Rakyat Jambi — Kasir & Manajemen UMKM</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="assets/css/app.css" />
+</head>
+<body>
+
+  <!-- Toast Notifications -->
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <!-- Hidden Thermal 58mm Print Zone -->
+  <pre id="print-thermal-zone"></pre>
+
+  <!-- ====================================================================
+       AUTH VIEW (LOGIN + 2FA TELEGRAM OTP)
+       ==================================================================== -->
+  <section id="auth-view" class="auth-shell">
+    <div class="auth-brand-panel">
+      <div class="brand-mark">
+        <div id="auth-brand-emblem" class="brand-emblem" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2c1.5 3.5 5 5.5 5 10a5 5 0 1 1-10 0c0-2.1 1-4.1 2.2-5.7C9.7 8 11 8.8 12 8.8c0-2.6-.4-4.7 0-6.8Z"/>
+          </svg>
+        </div>
+        <div>
+          <div id="auth-brand-title" class="brand-title">Ayam Geprek Rakyat</div>
+          <div id="auth-brand-sub" class="brand-sub">Kota Jambi &bull; POS &amp; Keuangan</div>
+        </div>
+      </div>
+
+      <div class="auth-hero-copy">
+        <h1 id="auth-hero-tagline">Kendali Penjualan, Stok &amp; Laba Rugi dalam Satu Meja Kasir.</h1>
+        <p>Terhubung langsung ke Google Sheets, printer thermal Bluetooth, dan Bot Telegram dengan proteksi verifikasi dua langkah (2FA) untuk akses aman dari perangkat mana saja.</p>
+        <div class="auth-security-badges">
+          <span class="sec-pill">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            2FA OTP Telegram
+          </span>
+          <span class="sec-pill">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+            Thermal Bluetooth 58/80mm
+          </span>
+          <span class="sec-pill">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg>
+            Sinkron Google Sheets
+          </span>
+        </div>
+      </div>
+
+      <div style="font-size:12px; color:rgba(250,248,245,0.45);">
+        &copy; Ayam Geprek Rakyat Jambi &bull; Hosted on GitHub Pages
+      </div>
+    </div>
+
+    <div class="auth-form-panel">
+      <div class="auth-card">
+        <!-- Step 1: Username & Password -->
+        <form id="login-step1-form" autocomplete="on">
+          <div class="auth-card-header">
+            <h2>Masuk ke Kasir</h2>
+            <p>Masukkan akun pengelola. Kode OTP 2FA akan dikirim ke Telegram Anda.</p>
+          </div>
+
+          <div id="api-url-warning" class="badge badge-amber hidden" style="width:100%; justify-content:space-between; padding:10px 12px; margin-bottom:14px;">
+            <span>URL Server GAS belum diatur</span>
+            <button type="button" class="btn btn-sm btn-outline" id="btn-open-server-modal-inline">Atur</button>
+          </div>
+
+          <div class="field">
+            <label for="login-username">Username</label>
+            <input id="login-username" class="input" type="text" value="owner" required autocomplete="username" />
+          </div>
+
+          <div class="field">
+            <label for="login-password">Kata Sandi</label>
+            <input id="login-password" class="input" type="password" placeholder="Masukkan kata sandi" required autocomplete="current-password" />
+          </div>
+
+          <div class="field" style="display:flex; align-items:center; justify-content:space-between; margin-bottom:18px;">
+            <label style="display:inline-flex; align-items:center; gap:7px; margin:0; font-weight:500; cursor:pointer;">
+              <input id="login-remember" type="checkbox" checked />
+              Ingat sesi di perangkat ini (12 jam)
+            </label>
+          </div>
+
+          <button id="btn-login-step1" type="submit" class="btn btn-primary btn-block" style="padding:11px;">
+            Lanjut &amp; Kirim OTP Telegram
+          </button>
+
+          <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-size:12px; color:var(--ink-500);">Koneksi Backend GAS</span>
+            <button type="button" id="btn-open-server-modal" class="btn btn-ghost btn-sm" style="color:var(--crimson-700);">
+              Atur URL Server
+            </button>
+          </div>
+        </form>
+
+        <!-- Step 2: 2FA OTP Input -->
+        <form id="login-step2-form" class="hidden">
+          <div class="auth-card-header">
+            <h2>Verifikasi 2FA Telegram</h2>
+            <p>Masukkan 6 digit kode OTP yang baru saja dikirim ke Bot Telegram Anda (berlaku 5 menit).</p>
+          </div>
+
+          <div class="otp-input-group">
+            <input id="login-otp" class="otp-single-input" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required autocomplete="one-time-code" />
+          </div>
+
+          <button id="btn-login-step2" type="submit" class="btn btn-primary btn-block" style="padding:11px;">
+            Verifikasi &amp; Masuk
+          </button>
+          <button type="button" id="btn-back-login" class="btn btn-ghost btn-block" style="margin-top:8px;">
+            Kembali ke Login
+          </button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================================================================
+       MAIN APP WORKSPACE
+       ==================================================================== -->
+  <div id="app-view" class="app-shell hidden">
+
+    <!-- Desktop Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand-mark">
+          <div id="sidebar-brand-emblem" class="brand-emblem" style="width:36px; height:36px;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2c1.5 3.5 5 5.5 5 10a5 5 0 1 1-10 0c0-2.1 1-4.1 2.2-5.7C9.7 8 11 8.8 12 8.8c0-2.6-.4-4.7 0-6.8Z"/>
+            </svg>
+          </div>
+          <div>
+            <div id="sidebar-brand-title" class="brand-title" style="font-size:16px;">Geprek Rakyat</div>
+            <div id="sidebar-brand-sub" class="brand-sub" style="font-size:10px;">Jambi UMKM</div>
+          </div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav">
+        <button class="nav-item active" data-tab="pos">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          <span>Kasir (POS)</span>
+        </button>
+        <button class="nav-item" data-tab="stok">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+          <span>Stok Ayam &amp; Saset</span>
+          <span id="badge-low-stock" class="nav-badge warn hidden">0</span>
+        </button>
+        <button class="nav-item" data-tab="belanja">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+          <span>Belanja Bahan</span>
+          <span id="badge-belanja" class="nav-badge hidden">0</span>
+        </button>
+        <button class="nav-item" data-tab="laporan">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>Modal &amp; Laba Rugi</span>
+        </button>
+        <button class="nav-item" data-tab="riwayat">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          <span>Riwayat Struk</span>
+        </button>
+        <button class="nav-item" data-tab="ai">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 16.8l-6.2 4.5 2.4-7.4L2 9.4h7.6z"/></svg>
+          <span>Asisten AI</span>
+        </button>
+        <button class="nav-item" data-tab="pengaturan">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Menu &amp; Pengaturan</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="btn-sidebar-printer" class="printer-pill" type="button">
+          <span id="printer-dot" class="status-dot"></span>
+          <span id="printer-label" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Printer: Belum tersambung</span>
+        </button>
+        <button id="btn-logout" class="nav-item" style="padding:8px 11px; font-size:12.5px; color:#FCA5A5;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          <span>Keluar</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-workspace">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h1 id="page-title">Kasir Penjualan</h1>
+          <div id="page-subtitle" class="topbar-sub">Ayam Geprek Rakyat Jambi</div>
+        </div>
+        <div class="topbar-actions">
+          <button id="btn-refresh" class="btn btn-outline btn-sm" type="button" title="Sinkron ulang Google Sheets">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            <span>Sinkron</span>
+          </button>
+        </div>
+      </header>
+
+      <div id="tab-content" class="content-area">
+        <!-- Dynamic Tab Content Rendered by app.js -->
+      </div>
+    </main>
+
+    <!-- Mobile Floating Cart Button (only on POS tab) -->
+    <button id="mobile-cart-fab" class="mobile-cart-fab hidden" type="button">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+      <span id="mobile-cart-fab-label">Keranjang (0)</span>
+    </button>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="mobile-nav" id="mobile-nav">
+      <button class="active" data-tab="pos">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        <span>Kasir</span>
+      </button>
+      <button data-tab="stok">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+        <span>Stok</span>
+      </button>
+      <button data-tab="belanja">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><line x1="3" y1="6" x2="21" y2="6"/></svg>
+        <span>Belanja</span>
+      </button>
+      <button data-tab="laporan">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        <span>Laba</span>
+      </button>
+      <button data-tab="ai">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 16.8l-6.2 4.5 2.4-7.4L2 9.4h7.6z"/></svg>
+        <span>AI</span>
+      </button>
+      <button data-tab="pengaturan">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4"/></svg>
+        <span>Setelan</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Dynamic Modal Mount Point -->
+  <div id="modal-root"></div>
+
+  <script src="assets/js/config.js"></script>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/printer.js"></script>
+  <script src="assets/js/app.js"></script>
+</body>
+</html>
