@@ -7,7 +7,7 @@
  * ============================================================================
  */
 
-const APP_VERSION = '1.6.4';
+const APP_VERSION = '1.6.5';
 const TIMEZONE = 'Asia/Jakarta';
 const HASH_ITERATIONS = 600;
 const OTP_TTL_SECONDS = 300;        // 5 menit
@@ -562,6 +562,7 @@ function handleApiRequest_(body) {
     const p = getProfileObject_();
     return {
       ok: true,
+      app_version: APP_VERSION,
       profile: {
         nama_usaha: p.nama_usaha || 'Ayam Geprek Rakyat',
         subjudul: p.subjudul || 'Jambi',
@@ -702,7 +703,7 @@ function handleApiRequest_(body) {
       return withLock_(() => saveProfile_(payload, user));
 
     case 'list_users':
-      return { ok: true, users: getSafeUsersList_() };
+      return { ok: true, users: getSafeUsersList_(role) };
 
     case 'save_user':
       return withLock_(() => saveEmployeeUser_(payload, user, role));
@@ -1113,6 +1114,7 @@ function getBootstrapData_(period, role, username) {
 
   return {
     ok: true,
+    app_version: APP_VERSION,
     server_time: nowIso_(),
     today: today,
     role: role || 'OWNER',
@@ -1125,7 +1127,7 @@ function getBootstrapData_(period, role, username) {
     transaksi: visibleTrx,
     keuangan: isOwner ? keuangan.slice(-60).reverse() : [],
     log_stok: logStok,
-    users: isOwner ? getSafeUsersList_() : [],
+    users: isOwner ? getSafeUsersList_(upRole) : [],
     shifts: allShifts,
     audit_logs: auditLogs,
     telegram_settings: isDeveloper ? getTelegramSettings_() : null,
@@ -2844,16 +2846,54 @@ function findEmployeeByUsername_(username) {
   return list.find(u => String(u.username || '').trim().toLowerCase() === target) || null;
 }
 
-function getSafeUsersList_() {
+function getSafeUsersList_(viewerRole) {
   ensureUsersSheet_();
-  return getSheetRecords_(SHEETS.USERS).map(u => ({
-    username: u.username,
-    nama_lengkap: u.nama_lengkap,
-    role: u.role || 'KASIR',
-    telegram_chat_id: u.telegram_chat_id || '',
-    aktif: u.aktif || 'YA',
-    created_at: u.created_at || ''
-  }));
+  const props = PropertiesService.getScriptProperties();
+  const upViewer = String(viewerRole || 'OWNER').toUpperCase();
+  const isViewerDev = (upViewer === 'DEVELOPER');
+  const primaryDev = (props.getProperty('DEV_USERNAME') || 'developer').toLowerCase();
+  const primaryOwner = (props.getProperty('ADMIN_USERNAME') || 'owner').toLowerCase();
+
+  const list = [];
+  if (isViewerDev && props.getProperty('DEV_PASSWORD_HASH')) {
+    list.push({
+      username: primaryDev,
+      nama_lengkap: 'Developer (Superadmin Utama)',
+      role: 'DEVELOPER',
+      telegram_chat_id: props.getProperty('TELEGRAM_DEV_CHAT_IDS') || 'Belum diset',
+      aktif: 'YA',
+      created_at: 'Akun Sistem',
+      is_system: true
+    });
+  }
+  if (props.getProperty('ADMIN_PASSWORD_HASH')) {
+    list.push({
+      username: primaryOwner,
+      nama_lengkap: 'Owner (Pemilik Usaha)',
+      role: 'OWNER',
+      telegram_chat_id: props.getProperty('TELEGRAM_ALLOWED_CHAT_IDS') || 'OTP ke Owner',
+      aktif: 'YA',
+      created_at: 'Akun Sistem',
+      is_system: true
+    });
+  }
+
+  const sheetUsers = getSheetRecords_(SHEETS.USERS)
+    .filter(u => {
+      const uname = String(u.username || '').trim().toLowerCase();
+      return uname && uname !== primaryDev && uname !== primaryOwner;
+    })
+    .map(u => ({
+      username: u.username,
+      nama_lengkap: u.nama_lengkap,
+      role: String(u.role || 'KASIR').toUpperCase(),
+      telegram_chat_id: u.telegram_chat_id || '',
+      aktif: u.aktif || 'YA',
+      created_at: u.created_at || '',
+      is_system: false
+    }));
+
+  return list.concat(sheetUsers);
 }
 
 function saveEmployeeUser_(payload, actorUser, actorRole) {

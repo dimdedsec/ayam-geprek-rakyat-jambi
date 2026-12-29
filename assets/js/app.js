@@ -374,8 +374,52 @@
    * INITIALIZATION & AUTHENTICATION FLOW
    * ======================================================================== */
 
+  function getCurrentFeVersion() {
+    return String((window.GEPREK_CONFIG && window.GEPREK_CONFIG.APP_VERSION) || '0');
+  }
+
+  async function forceReloadForNewVersion(targetVersion) {
+    const localVer = getCurrentFeVersion();
+    const target = String(targetVersion || '').trim();
+    if (!target || target === localVer) return;
+    if (sessionStorage.getItem('geprek_reloaded_for_v') === target) return;
+    sessionStorage.setItem('geprek_reloaded_for_v', target);
+    try { window.GeprekAPI.clearCachedBootstrap(); } catch (e) {}
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map(k => caches.delete(k)));
+      }
+    } catch (e) {}
+    try {
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.unregister()));
+      }
+    } catch (e) {}
+    try { toast('Pembaruan aplikasi v' + target + ' ditemukan. Memuat versi terbaru...', 'info'); } catch (e) {}
+    setTimeout(() => {
+      window.location.replace(window.location.pathname + '?_v=' + encodeURIComponent(target) + '&_t=' + Date.now());
+    }, 350);
+  }
+
+  function checkLiveFrontendVersion() {
+    try {
+      fetch('./assets/js/config.js?_chk=' + Date.now(), { cache: 'no-store' })
+        .then(r => r.ok ? r.text() : '')
+        .then(txt => {
+          const m = txt.match(/APP_VERSION\s*:\s*["']([^"']+)["']/);
+          if (m && m[1] && m[1] !== getCurrentFeVersion()) {
+            forceReloadForNewVersion(m[1]);
+          }
+        })
+        .catch(() => {});
+    } catch (e) {}
+  }
+
   function applyBootstrapPayload(data) {
     if (!data) return;
+    if (data.app_version) forceReloadForNewVersion(data.app_version);
     if (data.role) state.role = String(data.role).toUpperCase();
     state.kategori = data.kategori || [];
     state.menu = data.menu || [];
@@ -397,6 +441,13 @@
   }
 
   async function init() {
+    const curVer = getCurrentFeVersion();
+    const prevVer = localStorage.getItem('geprek_fe_version') || '';
+    if (prevVer !== curVer) {
+      window.GeprekAPI.clearCachedBootstrap();
+      localStorage.setItem('geprek_fe_version', curVer);
+    }
+    checkLiveFrontendVersion();
     bindGlobalEvents();
     checkServerUrlNotice();
 
@@ -422,7 +473,10 @@
     showAuthView();
     if (apiUrl) {
       window.GeprekAPI.call('get_public_profile', {}, { public: true })
-        .then(r => { if (r && r.profile) applyBrandIdentity(r.profile); })
+        .then(r => {
+          if (r && r.app_version) forceReloadForNewVersion(r.app_version);
+          if (r && r.profile) applyBrandIdentity(r.profile);
+        })
         .catch(() => {});
     }
   }
@@ -2519,10 +2573,12 @@
                   <td class="mono" style="font-size:12px; color:var(--ink-500);">${esc(u.telegram_chat_id || 'OTP ke Owner')}</td>
                   <td><span class="badge ${u.aktif !== 'TIDAK' ? 'badge-green' : 'badge-neutral'}">${u.aktif !== 'TIDAK' ? 'Aktif' : 'Nonaktif'}</span></td>
                   <td class="text-right" style="white-space:nowrap;">
-                    ${(u.role !== 'DEVELOPER' || isDeveloper()) ? `
+                    ${u.is_system ? `
+                      <span class="badge badge-neutral" style="font-size:11px;">Akun Sistem Utama</span>
+                    ` : ((u.role !== 'DEVELOPER' || isDeveloper()) ? `
                       <button type="button" class="btn btn-outline btn-sm" data-edit-user="${esc(u.username)}">Edit</button>
                       <button type="button" class="btn btn-danger-soft btn-sm" data-del-user="${esc(u.username)}">Hapus</button>
-                    ` : `<span style="font-size:11.5px; color:var(--ink-400);">Terkunci (Dev)</span>`}
+                    ` : `<span style="font-size:11.5px; color:var(--ink-400);">Terkunci (Dev)</span>`)}
                   </td>
                 </tr>
               `).join('') || '<tr><td colspan="6" style="text-align:center; color:var(--ink-400); padding:20px;">Belum ada akun karyawan. Klik "+ Tambah Karyawan" untuk membuat akses kasir.</td></tr>'}
