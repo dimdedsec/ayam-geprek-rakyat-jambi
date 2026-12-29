@@ -431,6 +431,8 @@
     const hasUrl = !!window.GeprekAPI.getApiUrl();
     const warn = document.getElementById('api-url-warning');
     if (warn) warn.classList.toggle('hidden', hasUrl);
+    const srvFoot = document.getElementById('login-server-footer');
+    if (srvFoot) srvFoot.classList.toggle('hidden', hasUrl);
   }
 
   function showAuthView() {
@@ -2490,11 +2492,7 @@
               </p>
               <button type="button" id="btn-jump-dev-tab" class="btn btn-outline btn-sm">Buka Menu Sistem &amp; Developer</button>
             </div>
-          ` : `
-            <div style="padding-top:14px; margin-top:16px; border-top:1px solid var(--border); font-size:12.5px; color:var(--ink-500);">
-              Pengaturan teknis server API, Bot Telegram, dan Allowed User IDs dikelola secara eksklusif melalui akun <b>Developer (Superadmin)</b> untuk menjaga stabilitas sistem.
-            </div>
-          `}
+          ` : ''}
         </div>
       </div>
 

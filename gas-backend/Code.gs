@@ -7,7 +7,7 @@
  * ============================================================================
  */
 
-const APP_VERSION = '1.6.3';
+const APP_VERSION = '1.6.4';
 const TIMEZONE = 'Asia/Jakarta';
 const HASH_ITERATIONS = 600;
 const OTP_TTL_SECONDS = 300;        // 5 menit
@@ -39,11 +39,11 @@ const SETUP_CONFIG = {
   SPREADSHEET_ID: '',              // Kosongkan jika script terikat (bound) ke Google Sheet
   TELEGRAM_BOT_TOKEN: '',          // Token dari @BotFather
   TELEGRAM_ALLOWED_CHAT_IDS: '',   // Chat ID Telegram Owner/Admin (pisahkan koma jika >1, misal: "123456789,987654321")
-  TELEGRAM_DEV_CHAT_IDS: '845522756',       // Chat ID Telegram KHUSUS Developer (OTP & notif Superadmin hanya dikirim ke sini)
+  TELEGRAM_DEV_CHAT_IDS: '',       // Chat ID Telegram KHUSUS Developer (OTP & notif Superadmin hanya dikirim ke sini)
   ADMIN_USERNAME: 'owner',         // Username login Owner (role OWNER)
   ADMIN_PASSWORD: '',              // Password Owner — kosongkan setelah setup!
   DEV_USERNAME: 'developer',       // Username login Superadmin Developer (role DEVELOPER)
-  DEV_PASSWORD: 'wearehacker213',                // Password Developer (min 6 karakter) — isi lalu jalankan setupDeveloperAccount(), kemudian kosongkan lagi!
+  DEV_PASSWORD: '',                // Password Developer (min 6 karakter) — isi lalu jalankan setupDeveloperAccount(), kemudian kosongkan lagi!
   REQUIRE_2FA: true,               // Wajib OTP Telegram saat login
   GITHUB_PAGES_URL: 'https://dimdedsec.github.io/ayam-geprek-rakyat-jambi/',
   WEB_APP_URL: '',                 // Isi setelah Deploy Web App (akhiran /exec), lalu jalankan registerTelegramWebhook()
@@ -203,6 +203,121 @@ function setupDeveloperAccount() {
   Logger.log('✅ Akun Superadmin DEVELOPER berhasil disiapkan! Username: ' + devUser);
   Logger.log('📲 TELEGRAM_DEV_CHAT_IDS aktif: ' + (props.getProperty('TELEGRAM_DEV_CHAT_IDS') || 'BELUM DISET'));
   Logger.log('PENTING: Sekarang kosongkan DEV_PASSWORD di SETUP_CONFIG lalu Simpan & Deploy New Version.');
+}
+
+/**
+ * RESET TOTAL DATABASE & SELURUH AKUN (Owner + Developer + Karyawan) DARI AWAL.
+ * Jalankan fungsi ini 1 kali di Editor GAS setelah mengisi:
+ *   - SETUP_CONFIG.ADMIN_PASSWORD (min 6 karakter, untuk akun "owner")
+ *   - SETUP_CONFIG.DEV_PASSWORD (min 6 karakter, untuk akun "developer")
+ *   - SETUP_CONFIG.TELEGRAM_DEV_CHAT_IDS (User ID Telegram khusus Developer)
+ *   - (Opsional) TELEGRAM_ALLOWED_CHAT_IDS / TELEGRAM_BOT_TOKEN jika ingin mengganti yang lama.
+ * Setelah selesai: kosongkan password di SETUP_CONFIG, Simpan, lalu Deploy > New Version.
+ */
+function resetAllSystemAndDatabase() {
+  const props = PropertiesService.getScriptProperties();
+
+  const adminUser = (SETUP_CONFIG.ADMIN_USERNAME || 'owner').trim().toLowerCase();
+  const adminPass = String(SETUP_CONFIG.ADMIN_PASSWORD || '').trim();
+  const devUser = (SETUP_CONFIG.DEV_USERNAME || 'developer').trim().toLowerCase();
+  const devPass = String(SETUP_CONFIG.DEV_PASSWORD || '').trim();
+
+  if (!adminPass || adminPass.length < 6) {
+    throw new Error('Isi SETUP_CONFIG.ADMIN_PASSWORD (minimal 6 karakter) untuk membuat ulang akun Owner.');
+  }
+  if (!devPass || devPass.length < 6) {
+    throw new Error('Isi SETUP_CONFIG.DEV_PASSWORD (minimal 6 karakter) untuk membuat ulang akun Developer.');
+  }
+  if (adminUser === devUser) {
+    throw new Error('ADMIN_USERNAME dan DEV_USERNAME tidak boleh sama.');
+  }
+
+  // Simpan/perbarui kredensial koneksi jika diisi di SETUP_CONFIG (yang sudah ada tetap aman jika dikosongkan)
+  let ssId = SETUP_CONFIG.SPREADSHEET_ID.trim() || props.getProperty('SPREADSHEET_ID') || '';
+  if (!ssId) {
+    try {
+      const active = SpreadsheetApp.getActiveSpreadsheet();
+      if (active) ssId = active.getId();
+    } catch (err) {}
+  }
+  if (!ssId) {
+    const newSs = SpreadsheetApp.create('DB Ayam Geprek Rakyat Jambi');
+    ssId = newSs.getId();
+  }
+  props.setProperty('SPREADSHEET_ID', ssId);
+
+  if (SETUP_CONFIG.TELEGRAM_BOT_TOKEN.trim()) {
+    props.setProperty('TELEGRAM_BOT_TOKEN', SETUP_CONFIG.TELEGRAM_BOT_TOKEN.trim());
+  }
+  if (SETUP_CONFIG.TELEGRAM_ALLOWED_CHAT_IDS.trim()) {
+    props.setProperty('TELEGRAM_ALLOWED_CHAT_IDS', SETUP_CONFIG.TELEGRAM_ALLOWED_CHAT_IDS.trim());
+  }
+  if (SETUP_CONFIG.TELEGRAM_DEV_CHAT_IDS && SETUP_CONFIG.TELEGRAM_DEV_CHAT_IDS.trim()) {
+    props.setProperty('TELEGRAM_DEV_CHAT_IDS', SETUP_CONFIG.TELEGRAM_DEV_CHAT_IDS.trim());
+  }
+  if (SETUP_CONFIG.GITHUB_PAGES_URL.trim()) {
+    props.setProperty('GITHUB_PAGES_URL', SETUP_CONFIG.GITHUB_PAGES_URL.trim());
+  }
+  if (SETUP_CONFIG.WEB_APP_URL.trim()) {
+    props.setProperty('WEB_APP_URL', SETUP_CONFIG.WEB_APP_URL.trim());
+  }
+  if (SETUP_CONFIG.GEMINI_API_KEY && SETUP_CONFIG.GEMINI_API_KEY.trim()) {
+    props.setProperty('GEMINI_API_KEY', SETUP_CONFIG.GEMINI_API_KEY.trim());
+  }
+  if (SETUP_CONFIG.GEMINI_MODEL && SETUP_CONFIG.GEMINI_MODEL.trim()) {
+    props.setProperty('GEMINI_MODEL', SETUP_CONFIG.GEMINI_MODEL.trim());
+  }
+
+  // Buat ulang akun Owner (role OWNER) & Developer (role DEVELOPER) dari awal
+  const adminSalt = generateRandomHex_(32);
+  const adminHash = hashPassword_(adminPass, adminSalt);
+  props.setProperty('ADMIN_USERNAME', adminUser);
+  props.setProperty('ADMIN_PASSWORD_SALT', adminSalt);
+  props.setProperty('ADMIN_PASSWORD_HASH', adminHash);
+
+  const devSalt = generateRandomHex_(32);
+  const devHash = hashPassword_(devPass, devSalt);
+  props.setProperty('DEV_USERNAME', devUser);
+  props.setProperty('DEV_PASSWORD_SALT', devSalt);
+  props.setProperty('DEV_PASSWORD_HASH', devHash);
+
+  props.setProperty('REQUIRE_2FA', SETUP_CONFIG.REQUIRE_2FA ? 'true' : 'false');
+
+  // Cabut seluruh sesi lama dengan regenerasi HMAC_SECRET & reset SESSION_VERSION
+  props.setProperty('HMAC_SECRET', generateRandomHex_(64));
+  if (!props.getProperty('TELEGRAM_WEBHOOK_SECRET')) {
+    props.setProperty('TELEGRAM_WEBHOOK_SECRET', generateRandomHex_(32));
+  }
+  props.setProperty('SESSION_VERSION', '1');
+  props.deleteProperty('TELEGRAM_USER_LABELS');
+
+  // Hapus seluruh sheet database lama lalu bangun ulang dari nol
+  const ss = getSpreadsheet_();
+  const tmpName = '_RESET_TMP_' + Date.now();
+  const tmpSheet = ss.insertSheet(tmpName);
+  const allSheets = ss.getSheets();
+  allSheets.forEach(s => {
+    if (s.getName() !== tmpName) {
+      ss.deleteSheet(s);
+    }
+  });
+
+  // Bangun ulang semua sheet database bersih (Menu, Kategori, Stok Geprek & Bakar, Users kosong, Shift, Audit, dll.)
+  setupDatabase_();
+  ensureCategorySheet_();
+  ensureAyamBakarStock_();
+  ensureUsersSheet_();
+  ensureShiftsSheet_();
+
+  try { ss.deleteSheet(tmpSheet); } catch (e) {}
+
+  Logger.log('✅ RESET TOTAL DATABASE & AKUN BERHASIL!');
+  Logger.log('📄 Spreadsheet Database: ' + ss.getUrl());
+  Logger.log('👤 Akun OWNER: ' + adminUser + ' (role: OWNER)');
+  Logger.log('🛠️ Akun DEVELOPER: ' + devUser + ' (role: DEVELOPER / Superadmin)');
+  Logger.log('📲 TELEGRAM_ALLOWED_CHAT_IDS (Owner): ' + (props.getProperty('TELEGRAM_ALLOWED_CHAT_IDS') || 'BELUM DISET'));
+  Logger.log('🔐 TELEGRAM_DEV_CHAT_IDS (Developer): ' + (props.getProperty('TELEGRAM_DEV_CHAT_IDS') || 'BELUM DISET'));
+  Logger.log('PENTING: Kosongkan ADMIN_PASSWORD dan DEV_PASSWORD di SETUP_CONFIG -> Simpan -> Deploy > New Version.');
 }
 
 function registerTelegramWebhook() {
@@ -660,7 +775,10 @@ function handleLoginStep1_(payload) {
   const devHash = props.getProperty('DEV_PASSWORD_HASH') || '';
 
   let matchedAccount = null;
-  if (devSalt && devHash && safeEqual_(username, expectedDev)) {
+  if (safeEqual_(username, expectedDev)) {
+    if (!devSalt || !devHash) {
+      return { ok: false, error: 'Akun Developer belum diinisialisasi. Isi DEV_PASSWORD di SETUP_CONFIG lalu jalankan resetAllSystemAndDatabase() atau setupDeveloperAccount() di GAS.' };
+    }
     if (safeEqual_(hashPassword_(password, devSalt), devHash)) {
       matchedAccount = { username: expectedDev, name: 'Developer', role: 'DEVELOPER', telegram_chat_id: '' };
     }
