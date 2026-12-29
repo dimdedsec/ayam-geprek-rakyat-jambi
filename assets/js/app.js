@@ -46,7 +46,61 @@
     aiBusy: false
   };
 
-  const SPICE_LEVELS = ['Original', 'Lv 1', 'Lv 2', 'Lv 3', 'Lv 4', 'Lv 5', 'Sambal Ijo', 'Matah'];
+  const DEFAULT_SPICE_LEVELS = ['Original', 'Lv 1', 'Lv 2', 'Lv 3', 'Lv 4', 'Lv 5'];
+
+  function getSpiceLevels() {
+    const raw = state.profil && typeof state.profil.varian_level === 'string'
+      ? state.profil.varian_level.trim()
+      : '';
+    if (raw === '-') return [];
+    if (!raw) return DEFAULT_SPICE_LEVELS;
+    return raw.split(',').map(s => s.trim()).filter(Boolean);
+  }
+
+  function formatTrxTime(tanggal, waktu) {
+    const tgl = String(tanggal || '').slice(0, 10);
+    let w = String(waktu || '').trim();
+    const m = w.match(/(\d{2}:\d{2})(?::\d{2})?/);
+    if (m) w = m[1];
+    return (tgl + (w ? ' ' + w : '')).trim();
+  }
+
+  function applySmartMarqueeToEl(el) {
+    if (!el) return;
+    const rawText = (el.dataset.mqText !== undefined) ? el.dataset.mqText : el.textContent;
+    el.dataset.mqText = rawText;
+    el.classList.add('smart-marquee-host');
+    el.classList.remove('is-overflowing');
+    el.innerHTML = '<span class="smart-marquee-inner">' + esc(rawText) + '</span>';
+    const inner = el.firstElementChild;
+    if (!inner) return;
+    const hostW = el.clientWidth;
+    const textW = inner.scrollWidth;
+    if (hostW > 12 && textW > hostW + 3) {
+      const dist = textW - hostW + 14;
+      const dur = Math.max(5.5, Math.min(14, (dist / 26) + 3.2));
+      el.style.setProperty('--mq-dist', '-' + Math.ceil(dist) + 'px');
+      el.style.setProperty('--mq-dur', dur.toFixed(1) + 's');
+      el.classList.add('is-overflowing');
+    } else {
+      el.style.removeProperty('--mq-dist');
+      el.style.removeProperty('--mq-dur');
+    }
+  }
+
+  function setSmartText(el, text) {
+    if (!el) return;
+    el.dataset.mqText = String(text || '');
+    applySmartMarqueeToEl(el);
+  }
+
+  function refreshSmartMarquees() {
+    requestAnimationFrame(() => {
+      ['sidebar-brand-title', 'sidebar-brand-sub', 'page-title', 'page-subtitle'].forEach(id => {
+        applySmartMarqueeToEl(document.getElementById(id));
+      });
+    });
+  }
   const DEFAULT_FLAME_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2c1.5 3.5 5 5.5 5 10a5 5 0 1 1-10 0c0-2.1 1-4.1 2.2-5.7C9.7 8 11 8.8 12 8.8c0-2.6-.4-4.7 0-6.8Z"/></svg>';
 
   function compressImageToDataUrl(file, maxW = 240, maxH = 240, quality = 0.72, maxChars = 46000) {
@@ -97,8 +151,9 @@
     const setEl = (id, text) => { const el = document.getElementById(id); if (el && text) el.textContent = text; };
     setEl('auth-brand-title', name);
     setEl('auth-brand-sub', sub + ' • POS & Keuangan');
-    setEl('sidebar-brand-title', name.length > 16 ? name.slice(0, 16) : name);
-    setEl('sidebar-brand-sub', sub);
+    setSmartText(document.getElementById('sidebar-brand-title'), name);
+    setSmartText(document.getElementById('sidebar-brand-sub'), sub);
+    refreshSmartMarquees();
     if (tagline) setEl('auth-hero-tagline', tagline);
 
     ['auth-brand-emblem', 'sidebar-brand-emblem'].forEach(id => {
@@ -322,6 +377,7 @@
     const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : !sb.classList.contains('drawer-open');
     sb.classList.toggle('drawer-open', shouldOpen);
     bd.classList.toggle('open', shouldOpen);
+    if (shouldOpen) setTimeout(refreshSmartMarquees, 260);
   }
 
   async function withBusyButton(btn, busyText, asyncFn) {
@@ -449,6 +505,8 @@
     }
     checkLiveFrontendVersion();
     bindGlobalEvents();
+    window.addEventListener('resize', refreshSmartMarquees);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(refreshSmartMarquees);
     checkServerUrlNotice();
 
     const cachedMeta = window.GeprekAPI.getOutletMeta();
@@ -871,8 +929,8 @@
     };
 
     const meta = titles[tab] || ['Ayam Geprek Rakyat', 'Jambi'];
-    document.getElementById('page-title').textContent = meta[0];
-    document.getElementById('page-subtitle').textContent = meta[1];
+    setSmartText(document.getElementById('page-title'), meta[0]);
+    setSmartText(document.getElementById('page-subtitle'), meta[1]);
 
     renderCurrentTab();
   }
@@ -1008,9 +1066,9 @@
                 <span>${it.qty}</span>
                 <button type="button" data-qty-inc="${idx}">+</button>
               </div>
-              ${it.allowLevel ? `
+              ${(it.allowLevel && getSpiceLevels().length > 0) ? `
                 <select class="level-select" data-level-idx="${idx}">
-                  ${SPICE_LEVELS.map(lv => `<option value="${lv}" ${it.level === lv ? 'selected' : ''}>${lv}</option>`).join('')}
+                  ${getSpiceLevels().map(lv => `<option value="${esc(lv)}" ${it.level === lv ? 'selected' : ''}>${esc(lv)}</option>`).join('')}
                 </select>
               ` : `<span style="font-size:11.5px; color:var(--ink-400);">${rp(it.harga)}/item</span>`}
             </div>
@@ -1267,7 +1325,7 @@
         harga: Number(m.harga_jual) || 0,
         qty: 1,
         allowLevel,
-        level: allowLevel ? 'Lv 2' : '',
+        level: allowLevel ? (getSpiceLevels()[0] || '') : '',
         note: ''
       });
     }
@@ -2261,7 +2319,7 @@
               ${list.map(t => `
                 <tr>
                   <td class="mono" style="font-size:12px; font-weight:600;">${esc(t.id_transaksi)}</td>
-                  <td class="mono" style="font-size:12px; color:var(--ink-500);">${esc(t.tanggal)} ${esc(t.waktu)}</td>
+                  <td class="mono" style="font-size:12px; color:var(--ink-500);">${esc(formatTrxTime(t.tanggal, t.waktu))}</td>
                   <td style="max-width:280px;">${esc(t.items_ringkas)}</td>
                   <td><span class="badge badge-neutral">${esc(t.metode_bayar)}</span></td>
                   <td class="text-right mono" style="font-weight:700;">${rp(t.total_bayar)}</td>
@@ -2355,7 +2413,7 @@
               ${pendingVoids.map(t => `
                 <tr>
                   <td class="mono" style="font-weight:700; font-size:12px;">${esc(t.id_transaksi)}</td>
-                  <td class="mono" style="font-size:12px;">${esc(t.tanggal)} ${esc(t.waktu)}</td>
+                  <td class="mono" style="font-size:12px;">${esc(formatTrxTime(t.tanggal, t.waktu))}</td>
                   <td><b>${esc(t.kasir)}</b></td>
                   <td>
                     <div>${esc(t.items_ringkas)}</div>
@@ -2521,6 +2579,11 @@
           </div>
           <div class="field"><label>Instagram / Media Sosial</label><input id="out-ig" class="input" value="${esc(outlet.instagram || (state.profil && state.profil.instagram) || '')}" placeholder="@ayamgeprekrakyatjambi" /></div>
           <div class="field"><label>Tagline Layar Login</label><input id="out-tagline" class="input" value="${esc(outlet.tagline || (state.profil && state.profil.tagline_login) || '')}" /></div>
+          <div class="field">
+            <label>Pilihan Level / Varian Pesanan (pisahkan koma)</label>
+            <input id="out-varian-level" class="input" value="${esc((state.profil && state.profil.varian_level !== undefined) ? state.profil.varian_level : 'Original, Lv 1, Lv 2, Lv 3, Lv 4, Lv 5')}" placeholder="Contoh: Original, Lv 1, Lv 2, Lv 3 (isi - untuk menonaktifkan)" />
+            <div style="font-size:11.5px; color:var(--ink-500); margin-top:4px;">Muncul di dropdown keranjang &amp; dalam tanda kurung pesanan pada struk. Isi <code>-</code> jika tidak ingin ada pilihan varian.</div>
+          </div>
           <div class="field"><label>Catatan Kaki Struk</label><textarea id="out-footer" class="textarea" rows="2">${esc(outlet.footer)}</textarea></div>
           <div style="display:flex; flex-wrap:wrap; gap:8px;">
             <button type="button" id="btn-save-outlet" class="btn btn-primary">Simpan Profil ke Sheets</button>
@@ -2685,6 +2748,7 @@
           jam_buka: document.getElementById('out-hours').value.trim(),
           instagram: document.getElementById('out-ig').value.trim(),
           tagline_login: document.getElementById('out-tagline').value.trim(),
+          varian_level: document.getElementById('out-varian-level').value.trim(),
           footer_struk: document.getElementById('out-footer').value.trim(),
           lebar_kertas: String(Number(document.getElementById('out-width').value) || 58),
           logo_base64: document.getElementById('prof-logo-data').value

@@ -7,7 +7,7 @@
  * ============================================================================
  */
 
-const APP_VERSION = '1.6.5';
+const APP_VERSION = '1.6.6';
 const TIMEZONE = 'Asia/Jakarta';
 const HASH_ITERATIONS = 600;
 const OTP_TTL_SECONDS = 300;        // 5 menit
@@ -1530,6 +1530,7 @@ function getProfileObject_() {
     tagline_login: 'Kendali Penjualan, Stok & Laba Rugi dalam Satu Meja Kasir.',
     footer_struk: 'Terima kasih sudah jajan!\nPedasnya Bikin Nagih — Rakyat Jambi',
     lebar_kertas: '58',
+    varian_level: 'Original, Lv 1, Lv 2, Lv 3, Lv 4, Lv 5',
     logo_base64: ''
   };
   for (let r = 1; r < data.length; r++) {
@@ -1543,7 +1544,7 @@ function saveProfile_(payload, operator) {
   const sh = ensureProfileSheet_();
   const allowedKeys = [
     'nama_usaha', 'subjudul', 'alamat', 'telepon', 'instagram',
-    'jam_buka', 'tagline_login', 'footer_struk', 'lebar_kertas', 'logo_base64'
+    'jam_buka', 'tagline_login', 'footer_struk', 'lebar_kertas', 'varian_level', 'logo_base64'
   ];
 
   const data = sh.getDataRange().getValues();

@@ -1911,7 +1911,29 @@ table.data-table tr:last-child td {
     bottom: calc(74px + env(safe-area-inset-bottom, 0px)) !important;
   }
   .cart-panel {
-    inset: auto 0 calc(62px + env(safe-area-inset-bottom, 0px)) 0 !important;
+    inset: auto 0 0 0 !important;
+    z-index: 85 !important;
+    max-height: 92dvh !important;
+    height: auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+    border-radius: 20px 20px 0 0 !important;
+    box-shadow: 0 -14px 40px rgba(20, 5, 6, 0.32) !important;
+  }
+  .cart-panel .cart-items {
+    flex: 1 1 auto !important;
+    overflow-y: auto !important;
+    min-height: 84px !important;
+    max-height: 44dvh !important;
+  }
+  .cart-panel .cart-summary {
+    flex-shrink: 0 !important;
+    padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px)) !important;
+    background: var(--surface) !important;
+  }
+  .main-content {
+    padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px)) !important;
   }
 }
 
@@ -1969,4 +1991,57 @@ table.data-table tr:last-child td {
   background: #EEF2FF;
   color: #3730A3;
   border: 1px solid #C7D2FE;
+}
+
+
+/* ==========================================================================
+ * v1.6.6 — Smart Conditional Running Text (Marquee) & Sidebar Overflow Fix
+ * ========================================================================== */
+.sidebar-header .brand-mark {
+  width: 100%;
+  min-width: 0;
+}
+.sidebar-header .brand-mark > div:last-child {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+.topbar-left {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.topbar-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+.smart-marquee-host {
+  overflow: hidden !important;
+  white-space: nowrap !important;
+  text-overflow: clip !important;
+  display: block;
+  position: relative;
+}
+.smart-marquee-host.is-overflowing {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 6%, #000 94%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 6%, #000 94%, transparent 100%);
+}
+.smart-marquee-inner {
+  display: inline-block;
+  white-space: nowrap;
+  will-change: transform;
+}
+.smart-marquee-host.is-overflowing .smart-marquee-inner {
+  animation: smartMarqueeGlide var(--mq-dur, 7s) ease-in-out infinite;
+}
+@keyframes smartMarqueeGlide {
+  0%, 16% {
+    transform: translateX(0);
+  }
+  52%, 68% {
+    transform: translateX(var(--mq-dist, -40px));
+  }
+  100% {
+    transform: translateX(0);
+  }
 }

@@ -18,5 +18,5 @@ window.GEPREK_CONFIG = {
   DEFAULT_PRINTER_WIDTH: 58,
 
   // Versi aplikasi
-  APP_VERSION: "1.6.5"
+  APP_VERSION: "1.6.6"
 };
