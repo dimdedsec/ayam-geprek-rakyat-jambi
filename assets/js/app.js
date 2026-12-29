@@ -24,7 +24,8 @@
     shifts: [],
     auditLogs: [],
     telegramSettings: null,
-    role: 'OWNER',
+    systemConfig: null,
+    role: 'DEVELOPER',
     userName: '', 
     // POS state
     posCategory: 'Semua',
@@ -159,6 +160,35 @@
     return digits ? Number(digits) : 0;
   }
 
+  const EYE_OPEN_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const EYE_OFF_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+
+  function pwInputHtml(id, placeholder) {
+    return `
+      <div class="pw-wrap">
+        <input id="${id}" class="input" type="password" placeholder="${esc(placeholder || '')}" autocomplete="new-password" />
+        <button type="button" class="pw-toggle-btn" data-pw-target="${id}" aria-label="Tampilkan atau sembunyikan kata sandi" title="Tampilkan / Sembunyikan">
+          ${EYE_OPEN_SVG}
+        </button>
+      </div>
+    `;
+  }
+
+  function bindPasswordToggles(root) {
+    if (!root) return;
+    root.querySelectorAll('[data-pw-target]').forEach(btn => {
+      if (btn.dataset.pwBound) return;
+      btn.dataset.pwBound = '1';
+      btn.addEventListener('click', () => {
+        const inp = document.getElementById(btn.dataset.pwTarget);
+        if (!inp) return;
+        const show = inp.type === 'password';
+        inp.type = show ? 'text' : 'password';
+        btn.innerHTML = show ? EYE_OFF_SVG : EYE_OPEN_SVG;
+      });
+    });
+  }
+
   function bindMoneyInputs(root) {
     if (!root) return;
     root.querySelectorAll('.money-input').forEach(inp => {
@@ -215,6 +245,7 @@
       if (e.target.id === 'active-modal-backdrop') closeModal();
     };
     bindMoneyInputs(root);
+    bindPasswordToggles(root);
   }
 
   function closeModal() {
@@ -234,8 +265,13 @@
     return state.stok.find(s => s.id_stok === id);
   }
 
+  function isDeveloper() {
+    return String(state.role || '').toUpperCase() === 'DEVELOPER';
+  }
+
   function isOwner() {
-    return String(state.role || 'OWNER').toUpperCase() === 'OWNER';
+    const r = String(state.role || '').toUpperCase();
+    return r === 'OWNER' || r === 'DEVELOPER';
   }
 
   function syncRoleFromSession() {
@@ -249,23 +285,32 @@
   }
 
   function applyRolePermissions() {
+    const dev = isDeveloper();
     const owner = isOwner();
+    const devOnlyTabs = ['developer'];
     const ownerOnlyTabs = ['laporan', 'audit', 'ai', 'pengaturan'];
     document.querySelectorAll('#sidebar-nav [data-tab], #mobile-nav [data-tab]').forEach(btn => {
-      if (ownerOnlyTabs.includes(btn.dataset.tab)) {
+      const t = btn.dataset.tab;
+      if (devOnlyTabs.includes(t)) {
+        btn.classList.toggle('hidden', !dev);
+      } else if (ownerOnlyTabs.includes(t)) {
         btn.classList.toggle('hidden', !owner);
       }
     });
     const pill = document.getElementById('user-role-pill');
     if (pill) {
-      pill.classList.remove('hidden');
-      pill.classList.toggle('kasir', !owner);
+      pill.classList.remove('hidden', 'kasir', 'dev');
+      if (dev) pill.classList.add('dev');
+      else if (!owner) pill.classList.add('kasir');
+      const roleTag = dev ? 'DEVELOPER' : (owner ? 'OWNER' : 'KARYAWAN');
       const labelName = state.userName ? ' • ' + state.userName : '';
-      pill.textContent = (owner ? 'OWNER' : 'KASIR') + labelName;
+      pill.textContent = roleTag + labelName;
     }
     const btnMore = document.getElementById('btn-mobile-more');
     if (btnMore) btnMore.classList.toggle('hidden', !owner);
-    if (!owner && ownerOnlyTabs.includes(state.activeTab)) {
+    if (!dev && devOnlyTabs.includes(state.activeTab)) {
+      state.activeTab = 'pos';
+    } else if (!owner && ownerOnlyTabs.includes(state.activeTab)) {
       state.activeTab = 'pos';
     }
   }
@@ -311,6 +356,7 @@
     state.auditLogs = [];
     state.shifts = [];
     state.telegramSettings = null;
+    state.systemConfig = null;
     state.transaksi = [];
     state.belanja = [];
     state.logStok = [];
@@ -343,6 +389,7 @@
     state.shifts = data.shifts || [];
     state.auditLogs = data.audit_logs || [];
     state.telegramSettings = data.telegram_settings || null;
+    state.systemConfig = data.system_config || null;
     state.report = data.report || null;
     if (data.profil) syncProfileToLocal(data.profil);
     applyRolePermissions();
@@ -489,6 +536,8 @@
       };
     }
 
+    const btnForgotPw = document.getElementById('btn-forgot-password');
+    if (btnForgotPw) btnForgotPw.onclick = openForgotPasswordModal;
     document.getElementById('btn-open-server-modal').onclick = openServerConfigModal;
     document.getElementById('btn-open-server-modal-inline').onclick = openServerConfigModal;
 
@@ -560,6 +609,94 @@
       dot.classList.remove('online');
       lbl.textContent = 'Printer: Sambungkan BLE';
     }
+  }
+
+  function openForgotPasswordModal() {
+    const prefillUser = (document.getElementById('login-username') && document.getElementById('login-username').value.trim()) || '';
+    let resetChallengeId = '';
+
+    function renderStep1() {
+      openModal(
+        'Lupa Kata Sandi',
+        `
+          <p style="margin-top:0; font-size:13px; color:var(--ink-600);">
+            Masukkan username akun Anda. Kode OTP reset 6 digit akan dikirim ke Bot Telegram Admin/Owner untuk verifikasi keamanan.
+          </p>
+          <div class="field">
+            <label>Username Akun</label>
+            <input id="fpw-username" class="input mono" type="text" value="${esc(prefillUser)}" placeholder="Contoh: developer / owner / kasir1" />
+          </div>
+        `,
+        `<button type="button" class="btn btn-primary" id="btn-fpw-send">Kirim Kode OTP Reset</button>`
+      );
+
+      document.getElementById('btn-fpw-send').onclick = (e) => withBusyButton(e.currentTarget, 'Mengirim OTP...', async () => {
+        const uname = document.getElementById('fpw-username').value.trim();
+        if (!uname) { toast('Masukkan username akun Anda.', 'error'); return; }
+        try {
+          const res = await window.GeprekAPI.call('forgot_password_step1', {
+            username: uname,
+            device: getDeviceLabel()
+          }, { public: true });
+          resetChallengeId = res.challenge_id;
+          toast(res.message || 'Kode OTP reset terkirim ke Telegram.', 'success');
+          renderStep2(uname);
+        } catch (err) { toast(err.message, 'error'); }
+      });
+    }
+
+    function renderStep2(uname) {
+      openModal(
+        'Reset Kata Sandi: ' + uname,
+        `
+          <p style="margin-top:0; font-size:12.5px; color:var(--ink-600);">
+            Masukkan 6 digit kode OTP reset dari Telegram dan buat kata sandi baru (minimal 6 karakter).
+          </p>
+          <div class="field">
+            <label>Kode OTP Reset (6 Digit)</label>
+            <input id="fpw-otp" class="input mono" type="text" inputmode="numeric" maxlength="6" placeholder="000000" />
+          </div>
+          <div class="field">
+            <label>Kata Sandi Baru</label>
+            ${pwInputHtml('fpw-new', 'Minimal 6 karakter')}
+          </div>
+          <div class="field">
+            <label>Ulangi Kata Sandi Baru (Retype Password)</label>
+            ${pwInputHtml('fpw-confirm', 'Ketik ulang kata sandi baru')}
+          </div>
+        `,
+        `
+          <button type="button" class="btn btn-outline" id="btn-fpw-back">Kembali</button>
+          <button type="button" class="btn btn-primary" id="btn-fpw-submit">Simpan Kata Sandi Baru</button>
+        `
+      );
+
+      document.getElementById('btn-fpw-back').onclick = renderStep1;
+      document.getElementById('btn-fpw-submit').onclick = (e) => withBusyButton(e.currentTarget, 'Menyimpan...', async () => {
+        const otp = document.getElementById('fpw-otp').value.trim();
+        const newPw = document.getElementById('fpw-new').value;
+        const confirmPw = document.getElementById('fpw-confirm').value;
+        if (otp.length !== 6) { toast('Masukkan 6 digit kode OTP.', 'error'); return; }
+        if (newPw.length < 6) { toast('Kata sandi baru minimal 6 karakter.', 'error'); return; }
+        if (newPw !== confirmPw) { toast('Ulangi kata sandi (Retype Password) tidak cocok.', 'error'); return; }
+        try {
+          const res = await window.GeprekAPI.call('forgot_password_step2', {
+            challenge_id: resetChallengeId,
+            otp: otp,
+            new_password: newPw,
+            confirm_password: confirmPw
+          }, { public: true });
+          closeModal();
+          toast(res.message || 'Kata sandi berhasil direset! Silakan login.', 'success');
+          const lu = document.getElementById('login-username');
+          const lp = document.getElementById('login-password');
+          if (lu) lu.value = uname;
+          if (lp) { lp.value = ''; lp.focus(); }
+        } catch (err) { toast(err.message, 'error'); }
+      });
+    }
+
+    renderStep1();
   }
 
   function openServerConfigModal() {
@@ -647,8 +784,11 @@
   }
 
   function switchTab(tab) {
-    if (!isOwner() && ['laporan', 'audit', 'ai', 'pengaturan'].includes(tab)) {
-      toast('Menu ini khusus untuk akun Owner.', 'error');
+    if (!isDeveloper() && tab === 'developer') {
+      toast('Menu Sistem & Developer khusus untuk akun Developer (Superadmin).', 'error');
+      tab = 'pos';
+    } else if (!isOwner() && ['laporan', 'audit', 'ai', 'pengaturan'].includes(tab)) {
+      toast('Menu ini khusus untuk akun Owner / Developer.', 'error');
       tab = 'pos';
     }
     state.activeTab = tab;
@@ -659,7 +799,7 @@
     });
     const btnMore = document.getElementById('btn-mobile-more');
     if (btnMore) {
-      btnMore.classList.toggle('active', ['laporan', 'audit', 'ai', 'pengaturan'].includes(tab));
+      btnMore.classList.toggle('active', ['laporan', 'audit', 'ai', 'pengaturan', 'developer'].includes(tab));
     }
 
     const titles = {
@@ -670,7 +810,8 @@
       riwayat: ['Riwayat Transaksi & Struk', 'Cari transaksi, cetak ulang nota, atau ajukan/batalkan pesanan'],
       audit: ['Void & Audit Log Anti-Fraud', 'Persetujuan permintaan void kasir, riwayat Blind Closing shift & log keamanan'],
       ai: ['Asisten AI & Scan Struk OCR', 'Didukung Gemini 3.5 Flash-Lite — chat operasional & baca foto struk otomatis'],
-      pengaturan: ['Menu, Printer & Keamanan', 'Kelola daftar menu, koneksi Bluetooth, dan kata sandi']
+      pengaturan: ['Menu, Profil & Karyawan', 'Kelola profil usaha, printer Bluetooth, daftar menu, kategori, dan akun karyawan'],
+      developer: ['Sistem & Developer (Superadmin)', 'Konfigurasi API Server, Bot Telegram, Allowed User IDs, Gemini AI, 2FA & Keamanan Global']
     };
 
     const meta = titles[tab] || ['Ayam Geprek Rakyat', 'Jambi'];
@@ -692,7 +833,9 @@
   }
 
   function renderCurrentTab() {
-    if (!isOwner() && ['laporan', 'audit', 'ai', 'pengaturan'].includes(state.activeTab)) {
+    if (!isDeveloper() && state.activeTab === 'developer') {
+      state.activeTab = 'pos';
+    } else if (!isOwner() && ['laporan', 'audit', 'ai', 'pengaturan'].includes(state.activeTab)) {
       state.activeTab = 'pos';
     }
     const container = document.getElementById('tab-content');
@@ -708,6 +851,7 @@
       case 'audit': renderAuditTab(container); break;
       case 'ai': renderAiTab(container); break;
       case 'pengaturan': renderPengaturanTab(container); break;
+      case 'developer': renderDeveloperTab(container); break;
     }
   }
 
@@ -2328,80 +2472,31 @@
           </div>
         </div>
 
-        <!-- Keamanan & Server -->
+        <!-- Keamanan Akun -->
         <div class="card card-pad">
-          <h3 style="margin:0 0 12px; font-size:16px;">Keamanan Akun &amp; Koneksi Server</h3>
-          <div class="field">
-            <label>URL Google Apps Script API</label>
-            <div style="display:flex; gap:8px;">
-              <input class="input mono" value="${esc(window.GeprekAPI.getApiUrl())}" readonly />
-              <button type="button" id="btn-edit-server-set" class="btn btn-outline btn-sm">Ubah</button>
-            </div>
-          </div>
-
-          <div style="padding-top:12px; margin-top:12px; border-top:1px solid var(--border);">
+          <h3 style="margin:0 0 12px; font-size:16px;">Keamanan Akun Login</h3>
+          <div style="margin-bottom:12px;">
             <div style="font-weight:700; margin-bottom:10px;">Ganti Kata Sandi Login</div>
-            <div class="field"><label>Kata Sandi Lama</label><input id="pw-old" class="input" type="password" /></div>
-            <div class="field"><label>Kata Sandi Baru (min. 8 karakter)</label><input id="pw-new" class="input" type="password" /></div>
+            <div class="field"><label>Kata Sandi Lama</label>${pwInputHtml('pw-old', 'Masukkan kata sandi lama')}</div>
+            <div class="field"><label>Kata Sandi Baru (min. 8 karakter)</label>${pwInputHtml('pw-new', 'Minimal 8 karakter')}</div>
+            <div class="field"><label>Ulangi Kata Sandi Baru</label>${pwInputHtml('pw-new-confirm', 'Ketik ulang kata sandi baru')}</div>
             <button type="button" id="btn-change-pw" class="btn btn-dark">Perbarui Kata Sandi</button>
           </div>
-
-          <div style="padding-top:14px; margin-top:16px; border-top:1px solid var(--border);">
-            <div style="font-weight:700; color:var(--crimson-700); margin-bottom:6px;">Darurat Keamanan Perangkat</div>
-            <p style="font-size:12.5px; color:var(--ink-500); margin:0 0 10px;">
-              Cabut seluruh sesi login aktif di semua HP/Laptop sekaligus (sama dengan perintah <code>/kunciweb</code> di Bot Telegram).
-            </p>
-            <button type="button" id="btn-revoke-all" class="btn btn-danger-soft">Keluarkan Semua Perangkat</button>
-          </div>
+          ${isDeveloper() ? `
+            <div style="padding-top:14px; margin-top:16px; border-top:1px solid var(--border);">
+              <div style="font-weight:700; color:#3730A3; margin-bottom:6px;">Pengaturan Sistem &amp; API (Superadmin)</div>
+              <p style="font-size:12.5px; color:var(--ink-500); margin:0 0 10px;">
+                URL Server GAS, Bot Telegram, Allowed User IDs, Gemini AI, 2FA, dan Kunci Global tersedia di tab <b>Sistem &amp; Developer</b>.
+              </p>
+              <button type="button" id="btn-jump-dev-tab" class="btn btn-outline btn-sm">Buka Menu Sistem &amp; Developer</button>
+            </div>
+          ` : `
+            <div style="padding-top:14px; margin-top:16px; border-top:1px solid var(--border); font-size:12.5px; color:var(--ink-500);">
+              Pengaturan teknis server API, Bot Telegram, dan Allowed User IDs dikelola secara eksklusif melalui akun <b>Developer (Superadmin)</b> untuk menjaga stabilitas sistem.
+            </div>
+          `}
         </div>
       </div>
-
-      <!-- Pengaturan Notifikasi & Allowed User IDs Telegram -->
-      ${(() => {
-        const tg = state.telegramSettings || { has_bot_token: false, alert_fraud: true, alert_shift: true, allowed_users: [] };
-        return `
-        <div class="card card-pad" style="margin-bottom:20px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
-            <div>
-              <h3 style="margin:0; font-size:16px;">Notifikasi Bot Telegram &amp; Allowed User IDs</h3>
-              <div style="font-size:12px; color:var(--ink-500);">Kelola penerima struk, OTP 2FA, dan alert anti-fraud langsung dari Dashboard Owner (Token Bot tetap aman di ScriptProperties).</div>
-            </div>
-            <span class="badge ${tg.has_bot_token ? 'badge-green' : 'badge-amber'}">${tg.has_bot_token ? 'Bot Token Terpasang' : 'Bot Token Belum Diset'}</span>
-          </div>
-
-          <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:14px;">
-            <label style="display:inline-flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
-              <input type="checkbox" id="tg-alert-fraud" ${tg.alert_fraud !== false ? 'checked' : ''} />
-              Kirim otomatis ke Telegram saat terdeteksi selisih kas / stok (Fraud Alert)
-            </label>
-            <label style="display:inline-flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
-              <input type="checkbox" id="tg-alert-shift" ${tg.alert_shift !== false ? 'checked' : ''} />
-              Kirim otomatis laporan Tutup Shift (Blind Closing) ke Telegram
-            </label>
-          </div>
-
-          <div style="font-weight:700; font-size:13px; margin-bottom:8px;">Daftar Allowed User IDs Telegram (${(tg.allowed_users || []).length})</div>
-          <div id="tg-users-list" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
-            ${(tg.allowed_users || []).map((u, idx) => `
-              <div class="tg-user-row">
-                <div>
-                  <b class="mono" style="font-size:13px;">${esc(u.id)}</b>
-                  <span style="font-size:12.5px; color:var(--ink-500); margin-left:8px;">${esc(u.label)}</span>
-                </div>
-                <button type="button" class="btn btn-danger-soft btn-sm" data-del-tg-id="${idx}">Hapus</button>
-              </div>
-            `).join('') || '<div style="font-size:12.5px; color:var(--ink-400);">Belum ada User ID terdaftar.</div>'}
-          </div>
-
-          <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
-            <input id="tg-new-id" class="input mono" style="flex:1; min-width:150px;" placeholder="User ID Telegram (angka)" />
-            <input id="tg-new-label" class="input" style="flex:1; min-width:150px;" placeholder="Label (misal: Owner / Manajer)" />
-            <button type="button" id="btn-add-tg-id" class="btn btn-outline">+ Tambah ID</button>
-          </div>
-
-          <button type="button" id="btn-save-tg-settings" class="btn btn-primary">Simpan Pengaturan Telegram</button>
-        </div>`;
-      })()}
 
       <!-- Kelola User & Karyawan (Anti-Fraud) -->
       <div class="card" style="margin-bottom:20px;">
@@ -2422,12 +2517,14 @@
                 <tr>
                   <td><b>${esc(u.nama_lengkap)}</b></td>
                   <td class="mono">${esc(u.username)}</td>
-                  <td><span class="badge ${u.role === 'OWNER' ? 'badge-crimson' : 'badge-amber'}">${esc(u.role)}</span></td>
+                  <td><span class="badge ${u.role === 'DEVELOPER' ? 'badge-indigo' : (u.role === 'OWNER' ? 'badge-crimson' : 'badge-amber')}">${esc(u.role === 'KASIR' ? 'KARYAWAN' : u.role)}</span></td>
                   <td class="mono" style="font-size:12px; color:var(--ink-500);">${esc(u.telegram_chat_id || 'OTP ke Owner')}</td>
                   <td><span class="badge ${u.aktif !== 'TIDAK' ? 'badge-green' : 'badge-neutral'}">${u.aktif !== 'TIDAK' ? 'Aktif' : 'Nonaktif'}</span></td>
                   <td class="text-right" style="white-space:nowrap;">
-                    <button type="button" class="btn btn-outline btn-sm" data-edit-user="${esc(u.username)}">Edit</button>
-                    <button type="button" class="btn btn-danger-soft btn-sm" data-del-user="${esc(u.username)}">Hapus</button>
+                    ${(u.role !== 'DEVELOPER' || isDeveloper()) ? `
+                      <button type="button" class="btn btn-outline btn-sm" data-edit-user="${esc(u.username)}">Edit</button>
+                      <button type="button" class="btn btn-danger-soft btn-sm" data-del-user="${esc(u.username)}">Hapus</button>
+                    ` : `<span style="font-size:11.5px; color:var(--ink-400);">Terkunci (Dev)</span>`}
                   </td>
                 </tr>
               `).join('') || '<tr><td colspan="6" style="text-align:center; color:var(--ink-400); padding:20px;">Belum ada akun karyawan. Klik "+ Tambah Karyawan" untuk membuat akses kasir.</td></tr>'}
@@ -2573,13 +2670,18 @@
       });
     };
 
-    document.getElementById('btn-edit-server-set').onclick = openServerConfigModal;
+    const btnJumpDev = document.getElementById('btn-jump-dev-tab');
+    if (btnJumpDev) btnJumpDev.onclick = () => switchTab('developer');
 
-    document.getElementById('btn-change-pw').onclick = async () => {
+    bindPasswordToggles(container);
+    document.getElementById('btn-change-pw').onclick = (e) => withBusyButton(e.currentTarget, 'Menyimpan...', async () => {
+      const npw = document.getElementById('pw-new').value;
+      const cpw = document.getElementById('pw-new-confirm').value;
+      if (npw !== cpw) { toast('Ulangi kata sandi baru tidak cocok.', 'error'); return; }
       try {
         await window.GeprekAPI.call('change_password', {
           old_password: document.getElementById('pw-old').value,
-          new_password: document.getElementById('pw-new').value
+          new_password: npw
         });
         toast('Kata sandi diubah. Silakan login ulang.', 'success');
         window.GeprekAPI.clearSession();
@@ -2587,19 +2689,9 @@
         resetAppState();
         showAuthView();
       } catch (err) { toast(err.message, 'error'); }
-    };
+    });
 
-    document.getElementById('btn-revoke-all').onclick = async () => {
-      if (!confirm('Cabut semua sesi login di semua perangkat? Anda perlu login ulang dengan OTP Telegram.')) return;
-      try {
-        await window.GeprekAPI.call('logout_all');
-        window.GeprekAPI.clearSession();
-        window.GeprekAPI.clearCachedBootstrap();
-        resetAppState();
-        showAuthView();
-        toast('Semua sesi perangkat berhasil dicabut.', 'success');
-      } catch (err) { toast(err.message, 'error'); }
-    };
+
 
     document.getElementById('btn-add-menu-item').onclick = () => openMenuFormModal(null);
 
@@ -2609,55 +2701,6 @@
         if (m) openMenuFormModal(m);
       };
     });
-
-    const btnAddTgId = document.getElementById('btn-add-tg-id');
-    if (btnAddTgId) {
-      btnAddTgId.onclick = () => {
-        const newId = document.getElementById('tg-new-id').value.replace(/[^0-9-]/g, '').trim();
-        const newLbl = document.getElementById('tg-new-label').value.trim() || 'Admin Telegram';
-        if (!newId) { toast('Masukkan User ID Telegram (angka).', 'error'); return; }
-        if (!state.telegramSettings) state.telegramSettings = { has_bot_token: true, alert_fraud: true, alert_shift: true, allowed_users: [] };
-        state.telegramSettings.allowed_users = state.telegramSettings.allowed_users || [];
-        if (state.telegramSettings.allowed_users.some(x => x.id === newId)) {
-          toast('User ID sudah ada di daftar.', 'error');
-          return;
-        }
-        state.telegramSettings.allowed_users.push({ id: newId, label: newLbl });
-        renderPengaturanTab(container);
-      };
-    }
-
-    container.querySelectorAll('[data-del-tg-id]').forEach(btn => {
-      btn.onclick = () => {
-        const idx = Number(btn.dataset.delTgId);
-        if (state.telegramSettings && Array.isArray(state.telegramSettings.allowed_users)) {
-          state.telegramSettings.allowed_users.splice(idx, 1);
-          renderPengaturanTab(container);
-        }
-      };
-    });
-
-    const btnSaveTg = document.getElementById('btn-save-tg-settings');
-    if (btnSaveTg) {
-      btnSaveTg.onclick = async () => {
-        btnSaveTg.disabled = true;
-        btnSaveTg.textContent = 'Menyimpan...';
-        try {
-          const res = await window.GeprekAPI.call('save_telegram_settings', {
-            alert_fraud: document.getElementById('tg-alert-fraud').checked,
-            alert_shift: document.getElementById('tg-alert-shift').checked,
-            allowed_users: (state.telegramSettings && state.telegramSettings.allowed_users) || []
-          });
-          if (res.settings) state.telegramSettings = res.settings;
-          toast(res.message || 'Pengaturan Telegram tersimpan!', 'success');
-          renderPengaturanTab(container);
-        } catch (err) {
-          toast(err.message, 'error');
-          btnSaveTg.disabled = false;
-          btnSaveTg.textContent = 'Simpan Pengaturan Telegram';
-        }
-      };
-    }
 
     const btnAddUser = document.getElementById('btn-add-user');
     if (btnAddUser) btnAddUser.onclick = () => openUserFormModal(null);
@@ -2748,8 +2791,9 @@
           <div class="field">
             <label>Role / Hak Akses</label>
             <select id="uf-role" class="select">
-              <option value="KASIR" ${!u || u.role === 'KASIR' ? 'selected' : ''}>KASIR (Terbatas &amp; Anti-Fraud)</option>
-              <option value="OWNER" ${u && u.role === 'OWNER' ? 'selected' : ''}>OWNER (Akses Penuh)</option>
+              <option value="KASIR" ${!u || u.role === 'KASIR' ? 'selected' : ''}>KARYAWAN / KASIR (Terbatas &amp; Anti-Fraud)</option>
+              <option value="OWNER" ${u && u.role === 'OWNER' ? 'selected' : ''}>OWNER (Kelola Usaha &amp; Laporan)</option>
+              ${isDeveloper() ? `<option value="DEVELOPER" ${u && u.role === 'DEVELOPER' ? 'selected' : ''}>DEVELOPER (Superadmin Sistem)</option>` : ''}
             </select>
           </div>
         </div>
@@ -2757,9 +2801,15 @@
           <label>Nama Lengkap Karyawan</label>
           <input id="uf-nama" class="input" value="${esc(u ? u.nama_lengkap : '')}" placeholder="Contoh: Budi Santoso" />
         </div>
-        <div class="field">
-          <label>${isEdit ? 'Kata Sandi Baru (kosongkan jika tidak diganti)' : 'Kata Sandi Awal (min. 6 karakter)'}</label>
-          <input id="uf-pw" class="input" type="password" placeholder="${isEdit ? 'Biarkan kosong jika tetap' : 'Minimal 6 karakter'}" />
+        <div class="form-grid-2">
+          <div class="field">
+            <label>${isEdit ? 'Kata Sandi Baru (opsional)' : 'Kata Sandi (min. 6 karakter)'}</label>
+            ${pwInputHtml('uf-pw', isEdit ? 'Kosongkan jika tetap' : 'Minimal 6 karakter')}
+          </div>
+          <div class="field">
+            <label>Ulangi Kata Sandi (Retype)</label>
+            ${pwInputHtml('uf-pw-confirm', isEdit ? 'Ketik ulang jika diganti' : 'Ketik ulang kata sandi')}
+          </div>
         </div>
         <div class="form-grid-2">
           <div class="field">
@@ -2781,28 +2831,33 @@
       `<button type="button" class="btn btn-primary" id="btn-save-user-modal">Simpan Akun</button>`
     );
 
-    document.getElementById('btn-save-user-modal').onclick = async () => {
-      const btn = document.getElementById('btn-save-user-modal');
-      btn.disabled = true;
-      btn.textContent = 'Menyimpan...';
+    document.getElementById('btn-save-user-modal').onclick = (e) => withBusyButton(e.currentTarget, 'Menyimpan...', async () => {
+      const pw = document.getElementById('uf-pw').value;
+      const pw2 = document.getElementById('uf-pw-confirm').value;
+      if (!isEdit && pw.length < 6) {
+        toast('Kata sandi user baru minimal 6 karakter.', 'error');
+        return;
+      }
+      if ((pw || pw2) && pw !== pw2) {
+        toast('Kata sandi dan Ulangi Kata Sandi (Retype) tidak cocok.', 'error');
+        return;
+      }
       try {
         const res = await window.GeprekAPI.call('save_user', {
           username: document.getElementById('uf-user').value.trim(),
           nama_lengkap: document.getElementById('uf-nama').value.trim(),
           role: document.getElementById('uf-role').value,
-          password: document.getElementById('uf-pw').value,
+          password: pw,
           telegram_chat_id: document.getElementById('uf-tg').value.trim(),
           aktif: document.getElementById('uf-aktif').value
         });
         closeModal();
-        toast(res.message || 'Akun karyawan disimpan.', 'success');
+        toast(res.message || 'Akun user berhasil disimpan.', 'success');
         loadBootstrap(false, true);
       } catch (err) {
         toast(err.message, 'error');
-        btn.disabled = false;
-        btn.textContent = 'Simpan Akun';
       }
-    };
+    });
   }
 
   function openCategoryModal(k) {
@@ -2912,6 +2967,232 @@
         closeModal();
         toast('Menu berhasil disimpan.', 'success');
         loadBootstrap(false, true);
+      } catch (err) { toast(err.message, 'error'); }
+    });
+  }
+
+  /* ========================================================================
+   * TAB: SISTEM & DEVELOPER (SUPERADMIN ONLY — API, TELEGRAM, AI, 2FA, KILL-SWITCH)
+   * ======================================================================== */
+
+  function renderDeveloperTab(container) {
+    const sys = state.systemConfig || {
+      app_version: '1.6.0', has_bot_token: false, has_gemini_key: false,
+      gemini_model: 'gemini-3.5-flash-lite', require_2fa: true,
+      web_app_url: '', github_pages_url: '', spreadsheet_url: '', session_version: '1'
+    };
+    const tg = state.telegramSettings || {
+      has_bot_token: sys.has_bot_token, alert_fraud: true, alert_shift: true, allowed_users: []
+    };
+
+    container.innerHTML = `
+      <div class="kpi-grid" style="margin-bottom:20px;">
+        <div class="kpi-card">
+          <div class="kpi-label">Versi Aplikasi</div>
+          <div class="kpi-value" style="font-size:20px;">FE v${esc((window.GEPREK_CONFIG && window.GEPREK_CONFIG.APP_VERSION) || '1.6.0')}</div>
+          <div class="kpi-meta">Backend GAS: <b class="mono">v${esc(sys.app_version)}</b> &bull; Sesi #${esc(sys.session_version)}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Bot Telegram &amp; 2FA</div>
+          <div class="kpi-value" style="font-size:20px; color:${sys.has_bot_token ? 'var(--emerald-700)' : 'var(--crimson-700)'};">${sys.has_bot_token ? 'Aktif' : 'Belum Diset'}</div>
+          <div class="kpi-meta">2FA OTP: <b>${sys.require_2fa ? 'WAJIB' : 'Nonaktif'}</b> &bull; ${(tg.allowed_users || []).length} Admin ID</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Mesin Gemini AI</div>
+          <div class="kpi-value" style="font-size:18px; color:${sys.has_gemini_key ? 'var(--emerald-700)' : 'var(--amber-700)'};">${sys.has_gemini_key ? 'Terpasang' : 'Belum Diset'}</div>
+          <div class="kpi-meta mono">${esc(sys.gemini_model)}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Database Sheets</div>
+          <div class="kpi-value" style="font-size:18px;">Google Sheets</div>
+          <div class="kpi-meta">${sys.spreadsheet_url ? `<a href="${esc(sys.spreadsheet_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--crimson-700); font-weight:700;">Buka Spreadsheet &rarr;</a>` : 'Terhubung'}</div>
+        </div>
+      </div>
+
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-bottom:20px;" class="settings-grid">
+        <!-- Koneksi API Server & Konfigurasi Mesin -->
+        <div class="card card-pad">
+          <h3 style="margin:0 0 12px; font-size:16px;">Konfigurasi API Server, AI &amp; Secret Keys</h3>
+
+          <div class="field">
+            <label>URL Google Apps Script API (Browser Lokal)</label>
+            <div style="display:flex; gap:8px;">
+              <input class="input mono" value="${esc(window.GeprekAPI.getApiUrl())}" readonly />
+              <button type="button" id="btn-dev-edit-server" class="btn btn-outline btn-sm">Ubah</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>WEB_APP_URL Backend (untuk Webhook Telegram)</label>
+            <input id="dev-webapp-url" class="input mono" value="${esc(sys.web_app_url || window.GeprekAPI.getApiUrl())}" placeholder="https://script.google.com/macros/s/.../exec" />
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field">
+              <label>Model Gemini AI</label>
+              <input id="dev-gemini-model" class="input mono" value="${esc(sys.gemini_model)}" />
+            </div>
+            <div class="field">
+              <label>URL GitHub Pages</label>
+              <input id="dev-gh-url" class="input mono" value="${esc(sys.github_pages_url)}" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Allowed User ID Telegram Khusus Developer (OTP Superadmin)</label>
+            <input id="dev-tg-ids" class="input mono" value="${esc(sys.dev_telegram_chat_ids || '')}" placeholder="Contoh: 123456789 (pisahkan koma jika >1)" />
+            <div style="font-size:11.5px; color:var(--ink-500); margin-top:4px;">OTP login &amp; reset password akun <b>DEVELOPER</b> hanya dikirim ke ID ini (tidak dikirim ke Owner).</div>
+          </div>
+
+          <div class="field">
+            <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-weight:600;">
+              <input type="checkbox" id="dev-require-2fa" ${sys.require_2fa ? 'checked' : ''} />
+              Wajibkan 2FA OTP Telegram saat login semua user
+            </label>
+          </div>
+
+          <div style="padding-top:10px; margin-top:10px; border-top:1px dashed var(--border);">
+            <div style="font-size:12px; color:var(--ink-500); margin-bottom:8px;">
+              Update Secret Keys (Write-Only — kosongkan jika tidak ingin mengganti token yang sudah tersimpan di ScriptProperties):
+            </div>
+            <div class="field">
+              <label>Ganti Telegram Bot Token (Opsional)</label>
+              <input id="dev-new-tg-token" class="input mono" type="password" placeholder="${sys.has_bot_token ? '•••••••• (sudah terpasang)' : 'Masukkan token dari @BotFather'}" />
+            </div>
+            <div class="field">
+              <label>Ganti Gemini API Key (Opsional)</label>
+              <input id="dev-new-gemini-key" class="input mono" type="password" placeholder="${sys.has_gemini_key ? '•••••••• (sudah terpasang)' : 'Masukkan API Key AI Studio'}" />
+            </div>
+          </div>
+
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            <button type="button" id="btn-dev-save-sys" class="btn btn-primary">Simpan Konfigurasi Sistem</button>
+            <button type="button" id="btn-dev-reg-webhook" class="btn btn-outline">Register Webhook Telegram</button>
+          </div>
+        </div>
+
+        <!-- Pengaturan Bot Telegram & Allowed User IDs + Kill Switch -->
+        <div class="card card-pad">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+            <h3 style="margin:0; font-size:16px;">Notifikasi Bot Telegram &amp; Allowed User IDs</h3>
+            <span class="badge ${tg.has_bot_token ? 'badge-green' : 'badge-amber'}">${tg.has_bot_token ? 'Bot Token OK' : 'Token Kosong'}</span>
+          </div>
+
+          <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:14px;">
+            <label style="display:inline-flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
+              <input type="checkbox" id="tg-alert-fraud" ${tg.alert_fraud !== false ? 'checked' : ''} />
+              Kirim otomatis saat terdeteksi selisih kas / stok (Fraud Alert)
+            </label>
+            <label style="display:inline-flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
+              <input type="checkbox" id="tg-alert-shift" ${tg.alert_shift !== false ? 'checked' : ''} />
+              Kirim otomatis laporan Tutup Shift (Blind Closing)
+            </label>
+          </div>
+
+          <div style="font-weight:700; font-size:13px; margin-bottom:8px;">Daftar Allowed User IDs Telegram (${(tg.allowed_users || []).length})</div>
+          <div id="tg-users-list" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
+            ${(tg.allowed_users || []).map((u, idx) => `
+              <div class="tg-user-row">
+                <div>
+                  <b class="mono" style="font-size:13px;">${esc(u.id)}</b>
+                  <span style="font-size:12.5px; color:var(--ink-500); margin-left:8px;">${esc(u.label)}</span>
+                </div>
+                <button type="button" class="btn btn-danger-soft btn-sm" data-del-tg-id="${idx}">Hapus</button>
+              </div>
+            `).join('') || '<div style="font-size:12.5px; color:var(--ink-400);">Belum ada User ID terdaftar.</div>'}
+          </div>
+
+          <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+            <input id="tg-new-id" class="input mono" style="flex:1; min-width:130px;" placeholder="User ID (angka)" />
+            <input id="tg-new-label" class="input" style="flex:1; min-width:130px;" placeholder="Label (Owner / Dev)" />
+            <button type="button" id="btn-add-tg-id" class="btn btn-outline">+ Tambah</button>
+          </div>
+
+          <button type="button" id="btn-save-tg-settings" class="btn btn-primary">Simpan Pengaturan Telegram</button>
+
+          <div style="padding-top:16px; margin-top:18px; border-top:1px solid var(--border);">
+            <div style="font-weight:700; color:var(--crimson-700); margin-bottom:6px;">Darurat Keamanan Global (/kunciweb)</div>
+            <p style="font-size:12.5px; color:var(--ink-500); margin:0 0 10px;">
+              Cabut paksa seluruh sesi login aktif (Owner, Karyawan, dan Developer) di semua perangkat sekaligus.
+            </p>
+            <button type="button" id="btn-dev-revoke-all" class="btn btn-danger-soft">Keluarkan Semua Perangkat</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('btn-dev-edit-server').onclick = openServerConfigModal;
+
+    document.getElementById('btn-dev-save-sys').onclick = (e) => withBusyButton(e.currentTarget, 'Menyimpan...', async () => {
+      try {
+        const res = await window.GeprekAPI.call('save_system_config', {
+          web_app_url: document.getElementById('dev-webapp-url').value.trim(),
+          gemini_model: document.getElementById('dev-gemini-model').value.trim(),
+          github_pages_url: document.getElementById('dev-gh-url').value.trim(),
+          dev_telegram_chat_ids: document.getElementById('dev-tg-ids').value.trim(),
+          require_2fa: document.getElementById('dev-require-2fa').checked,
+          new_bot_token: document.getElementById('dev-new-tg-token').value.trim(),
+          new_gemini_key: document.getElementById('dev-new-gemini-key').value.trim()
+        });
+        if (res.system_config) state.systemConfig = res.system_config;
+        toast(res.message || 'Konfigurasi sistem tersimpan!', 'success');
+        renderDeveloperTab(container);
+      } catch (err) { toast(err.message, 'error'); }
+    });
+
+    document.getElementById('btn-dev-reg-webhook').onclick = (e) => withBusyButton(e.currentTarget, 'Mendaftarkan...', async () => {
+      try {
+        const res = await window.GeprekAPI.call('register_webhook_api', {});
+        toast(res.message || 'Webhook Telegram aktif!', 'success');
+      } catch (err) { toast(err.message, 'error'); }
+    });
+
+    document.getElementById('btn-add-tg-id').onclick = () => {
+      const newId = document.getElementById('tg-new-id').value.replace(/[^0-9-]/g, '').trim();
+      const newLbl = document.getElementById('tg-new-label').value.trim() || 'Admin Telegram';
+      if (!newId) { toast('Masukkan User ID Telegram (angka).', 'error'); return; }
+      if (!state.telegramSettings) state.telegramSettings = { has_bot_token: true, alert_fraud: true, alert_shift: true, allowed_users: [] };
+      state.telegramSettings.allowed_users = state.telegramSettings.allowed_users || [];
+      if (state.telegramSettings.allowed_users.some(x => x.id === newId)) {
+        toast('User ID sudah ada di daftar.', 'error');
+        return;
+      }
+      state.telegramSettings.allowed_users.push({ id: newId, label: newLbl });
+      renderDeveloperTab(container);
+    };
+
+    container.querySelectorAll('[data-del-tg-id]').forEach(btn => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.delTgId);
+        if (state.telegramSettings && Array.isArray(state.telegramSettings.allowed_users)) {
+          state.telegramSettings.allowed_users.splice(idx, 1);
+          renderDeveloperTab(container);
+        }
+      };
+    });
+
+    document.getElementById('btn-save-tg-settings').onclick = (e) => withBusyButton(e.currentTarget, 'Menyimpan...', async () => {
+      try {
+        const res = await window.GeprekAPI.call('save_telegram_settings', {
+          alert_fraud: document.getElementById('tg-alert-fraud').checked,
+          alert_shift: document.getElementById('tg-alert-shift').checked,
+          allowed_users: (state.telegramSettings && state.telegramSettings.allowed_users) || []
+        });
+        if (res.settings) state.telegramSettings = res.settings;
+        toast(res.message || 'Pengaturan Telegram tersimpan!', 'success');
+        renderDeveloperTab(container);
+      } catch (err) { toast(err.message, 'error'); }
+    });
+
+    document.getElementById('btn-dev-revoke-all').onclick = (e) => withBusyButton(e.currentTarget, 'Memproses...', async () => {
+      if (!confirm('Cabut semua sesi login di semua perangkat? Seluruh akun perlu login ulang dengan OTP Telegram.')) return;
+      try {
+        await window.GeprekAPI.call('logout_all');
+        window.GeprekAPI.clearSession();
+        window.GeprekAPI.clearCachedBootstrap();
+        resetAppState();
+        showAuthView();
+        toast('Semua sesi perangkat berhasil dicabut.', 'success');
       } catch (err) { toast(err.message, 'error'); }
     });
   }

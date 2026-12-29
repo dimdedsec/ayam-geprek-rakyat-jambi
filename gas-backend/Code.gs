@@ -7,7 +7,7 @@
  * ============================================================================
  */
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.3';
 const TIMEZONE = 'Asia/Jakarta';
 const HASH_ITERATIONS = 600;
 const OTP_TTL_SECONDS = 300;        // 5 menit
@@ -38,9 +38,12 @@ const SHEETS = {
 const SETUP_CONFIG = {
   SPREADSHEET_ID: '',              // Kosongkan jika script terikat (bound) ke Google Sheet
   TELEGRAM_BOT_TOKEN: '',          // Token dari @BotFather
-  TELEGRAM_ALLOWED_CHAT_IDS: '',   // Chat ID Telegram Anda (pisahkan koma jika >1, misal: "123456789,987654321")
-  ADMIN_USERNAME: 'owner',         // Username login web
-  ADMIN_PASSWORD: '',              // Password kuat (min 8 karakter) — kosongkan setelah setup!
+  TELEGRAM_ALLOWED_CHAT_IDS: '',   // Chat ID Telegram Owner/Admin (pisahkan koma jika >1, misal: "123456789,987654321")
+  TELEGRAM_DEV_CHAT_IDS: '845522756',       // Chat ID Telegram KHUSUS Developer (OTP & notif Superadmin hanya dikirim ke sini)
+  ADMIN_USERNAME: 'owner',         // Username login Owner (role OWNER)
+  ADMIN_PASSWORD: '',              // Password Owner — kosongkan setelah setup!
+  DEV_USERNAME: 'developer',       // Username login Superadmin Developer (role DEVELOPER)
+  DEV_PASSWORD: 'wearehacker213',                // Password Developer (min 6 karakter) — isi lalu jalankan setupDeveloperAccount(), kemudian kosongkan lagi!
   REQUIRE_2FA: true,               // Wajib OTP Telegram saat login
   GITHUB_PAGES_URL: 'https://dimdedsec.github.io/ayam-geprek-rakyat-jambi/',
   WEB_APP_URL: '',                 // Isi setelah Deploy Web App (akhiran /exec), lalu jalankan registerTelegramWebhook()
@@ -90,6 +93,9 @@ function setupInitialSystem() {
   if (SETUP_CONFIG.TELEGRAM_ALLOWED_CHAT_IDS.trim()) {
     props.setProperty('TELEGRAM_ALLOWED_CHAT_IDS', SETUP_CONFIG.TELEGRAM_ALLOWED_CHAT_IDS.trim());
   }
+  if (SETUP_CONFIG.TELEGRAM_DEV_CHAT_IDS && SETUP_CONFIG.TELEGRAM_DEV_CHAT_IDS.trim()) {
+    props.setProperty('TELEGRAM_DEV_CHAT_IDS', SETUP_CONFIG.TELEGRAM_DEV_CHAT_IDS.trim());
+  }
   if (SETUP_CONFIG.GITHUB_PAGES_URL.trim()) {
     props.setProperty('GITHUB_PAGES_URL', SETUP_CONFIG.GITHUB_PAGES_URL.trim());
   }
@@ -130,6 +136,22 @@ function setupInitialSystem() {
     throw new Error('ADMIN_PASSWORD harus diisi saat setup pertama kali.');
   }
 
+  // Hash password Developer jika diisi di SETUP_CONFIG
+  if (SETUP_CONFIG.DEV_USERNAME && SETUP_CONFIG.DEV_USERNAME.trim()) {
+    props.setProperty('DEV_USERNAME', SETUP_CONFIG.DEV_USERNAME.trim().toLowerCase());
+  } else if (!props.getProperty('DEV_USERNAME')) {
+    props.setProperty('DEV_USERNAME', 'developer');
+  }
+  if (SETUP_CONFIG.DEV_PASSWORD && SETUP_CONFIG.DEV_PASSWORD.trim().length > 0) {
+    if (SETUP_CONFIG.DEV_PASSWORD.trim().length < 6) {
+      throw new Error('DEV_PASSWORD minimal 6 karakter.');
+    }
+    const devSalt = generateRandomHex_(32);
+    const devHash = hashPassword_(SETUP_CONFIG.DEV_PASSWORD.trim(), devSalt);
+    props.setProperty('DEV_PASSWORD_SALT', devSalt);
+    props.setProperty('DEV_PASSWORD_HASH', devHash);
+  }
+
   // Inisialisasi seluruh sheet database
   setupDatabase_();
 
@@ -148,6 +170,39 @@ function setupInitialSystem() {
   Logger.log('PENTING: Sekarang kosongkan ADMIN_PASSWORD dan TELEGRAM_BOT_TOKEN di SETUP_CONFIG lalu simpan script.');
   Logger.log('Langkah berikutnya: Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone).');
   Logger.log('Salin Web App URL ke SETUP_CONFIG.WEB_APP_URL, lalu jalankan registerTelegramWebhook().');
+}
+
+/**
+ * Jalankan fungsi ini 1 kali di Editor GAS setelah mengisi SETUP_CONFIG.DEV_PASSWORD
+ * untuk mengaktifkan akun Superadmin "developer" tanpa mengganggu akun "owner".
+ * Setelah sukses, kosongkan kembali DEV_PASSWORD di SETUP_CONFIG lalu Simpan!
+ */
+function setupDeveloperAccount() {
+  const props = PropertiesService.getScriptProperties();
+  const devUser = (SETUP_CONFIG.DEV_USERNAME || 'developer').trim().toLowerCase();
+  const devPass = String(SETUP_CONFIG.DEV_PASSWORD || '').trim();
+  const devTgIds = String(SETUP_CONFIG.TELEGRAM_DEV_CHAT_IDS || '').trim();
+  const hasExistingHash = !!props.getProperty('DEV_PASSWORD_HASH');
+
+  if (devPass) {
+    if (devPass.length < 6) {
+      throw new Error('DEV_PASSWORD minimal 6 karakter.');
+    }
+    const salt = generateRandomHex_(32);
+    const hash = hashPassword_(devPass, salt);
+    props.setProperty('DEV_PASSWORD_SALT', salt);
+    props.setProperty('DEV_PASSWORD_HASH', hash);
+  } else if (!hasExistingHash) {
+    throw new Error('Isi SETUP_CONFIG.DEV_PASSWORD (minimal 6 karakter) terlebih dahulu sebelum menjalankan setupDeveloperAccount().');
+  }
+
+  props.setProperty('DEV_USERNAME', devUser);
+  if (devTgIds) {
+    props.setProperty('TELEGRAM_DEV_CHAT_IDS', devTgIds);
+  }
+  Logger.log('✅ Akun Superadmin DEVELOPER berhasil disiapkan! Username: ' + devUser);
+  Logger.log('📲 TELEGRAM_DEV_CHAT_IDS aktif: ' + (props.getProperty('TELEGRAM_DEV_CHAT_IDS') || 'BELUM DISET'));
+  Logger.log('PENTING: Sekarang kosongkan DEV_PASSWORD di SETUP_CONFIG lalu Simpan & Deploy New Version.');
 }
 
 function registerTelegramWebhook() {
@@ -408,6 +463,12 @@ function handleApiRequest_(body) {
   if (action === 'login_step2') {
     return handleLoginStep2_(payload);
   }
+  if (action === 'forgot_password_step1') {
+    return handleForgotPasswordStep1_(payload);
+  }
+  if (action === 'forgot_password_step2') {
+    return handleForgotPasswordStep2_(payload);
+  }
 
   // Semua aksi di bawah ini WAJIB token sesi valid
   const session = verifySessionToken_(body.token || '');
@@ -416,23 +477,34 @@ function handleApiRequest_(body) {
   }
 
   const user = session.username;
-  const role = session.role || 'OWNER';
+  const role = String(session.role || 'DEVELOPER').toUpperCase();
   const displayName = session.name || user;
-  const isOwner = (role === 'OWNER');
+  const isDeveloper = (role === 'DEVELOPER');
+  const isOwner = (role === 'OWNER' || role === 'DEVELOPER');
 
-  // Guard anti-fraud: blokir aksi khusus OWNER jika dipanggil oleh KASIR
+  // Guard 1: Aksi khusus DEVELOPER (Superadmin Sistem)
+  const devOnlyActions = [
+    'logout_all', 'get_telegram_settings', 'save_telegram_settings',
+    'get_system_config', 'save_system_config', 'register_webhook_api'
+  ];
+  if (!isDeveloper && devOnlyActions.indexOf(action) !== -1) {
+    logAudit_('FORBIDDEN_ACTION', user, 'BLOCKED', role + ' mencoba aksi khusus Developer: ' + action);
+    notifyAdmins_('🚨 <b>PERINGATAN KEAMANAN SISTEM</b>\nAkun <code>' + escapeHtml_(user) + '</code> (' + role + ') mencoba mengakses pengaturan Developer: <code>' + escapeHtml_(action) + '</code> pada ' + nowDisplay_());
+    return { ok: false, error: 'Akses ditolak: pengaturan sistem ini khusus Developer (Superadmin).' };
+  }
+
+  // Guard 2: Aksi khusus OWNER & DEVELOPER (diblokir untuk KASIR/Karyawan)
   const ownerOnlyActions = [
-    'logout_all', 'get_report', 'void_sale', 'approve_void', 'reject_void',
+    'get_report', 'void_sale', 'approve_void', 'reject_void',
     'adjust_stock', 'stock_opname', 'add_stock_item', 'reset_daily_stock',
     'save_menu', 'delete_menu', 'remove_menu', 'save_category', 'delete_category',
     'save_profile', 'delete_shopping', 'add_finance', 'ai_chat', 'ai_scan_image',
-    'list_users', 'save_user', 'delete_user', 'change_password',
-    'get_telegram_settings', 'save_telegram_settings'
+    'list_users', 'save_user', 'delete_user', 'change_password'
   ];
   if (!isOwner && ownerOnlyActions.indexOf(action) !== -1) {
-    logAudit_('FORBIDDEN_ACTION', user, 'BLOCKED', 'Kasir mencoba aksi terlarang: ' + action);
-    notifyAdmins_('🚨 <b>PERINGATAN ANTI-FRAUD</b>\nKasir <code>' + escapeHtml_(user) + '</code> mencoba mengakses aksi khusus Owner: <code>' + escapeHtml_(action) + '</code> pada ' + nowDisplay_());
-    return { ok: false, error: 'Akses ditolak: fitur ini khusus Owner.' };
+    logAudit_('FORBIDDEN_ACTION', user, 'BLOCKED', 'Karyawan mencoba aksi terlarang: ' + action);
+    notifyAdmins_('🚨 <b>PERINGATAN ANTI-FRAUD</b>\nKaryawan <code>' + escapeHtml_(user) + '</code> mencoba mengakses aksi khusus Owner: <code>' + escapeHtml_(action) + '</code> pada ' + nowDisplay_());
+    return { ok: false, error: 'Akses ditolak: fitur ini khusus Owner / Developer.' };
   }
 
   switch (action) {
@@ -518,10 +590,19 @@ function handleApiRequest_(body) {
       return { ok: true, users: getSafeUsersList_() };
 
     case 'save_user':
-      return withLock_(() => saveEmployeeUser_(payload, user));
+      return withLock_(() => saveEmployeeUser_(payload, user, role));
 
     case 'delete_user':
-      return withLock_(() => deleteEmployeeUser_(payload, user));
+      return withLock_(() => deleteEmployeeUser_(payload, user, role));
+
+    case 'get_system_config':
+      return { ok: true, system_config: getSystemConfig_() };
+
+    case 'save_system_config':
+      return saveSystemConfig_(payload, user);
+
+    case 'register_webhook_api':
+      return registerTelegramWebhookApi_(user);
 
     case 'ai_chat':
       return handleAiChatApi_(payload, user);
@@ -574,8 +655,16 @@ function handleLoginStep1_(payload) {
     return { ok: false, error: 'Sistem belum diinisialisasi. Jalankan setupAll() di Google Apps Script.' };
   }
 
+  const expectedDev = (props.getProperty('DEV_USERNAME') || 'developer').toLowerCase();
+  const devSalt = props.getProperty('DEV_PASSWORD_SALT') || '';
+  const devHash = props.getProperty('DEV_PASSWORD_HASH') || '';
+
   let matchedAccount = null;
-  if (safeEqual_(username, expectedOwner)) {
+  if (devSalt && devHash && safeEqual_(username, expectedDev)) {
+    if (safeEqual_(hashPassword_(password, devSalt), devHash)) {
+      matchedAccount = { username: expectedDev, name: 'Developer', role: 'DEVELOPER', telegram_chat_id: '' };
+    }
+  } else if (safeEqual_(username, expectedOwner)) {
     if (safeEqual_(hashPassword_(password, ownerSalt), ownerHash)) {
       matchedAccount = { username: expectedOwner, name: 'Owner', role: 'OWNER', telegram_chat_id: '' };
     }
@@ -583,10 +672,12 @@ function handleLoginStep1_(payload) {
     const emp = findEmployeeByUsername_(username);
     if (emp && String(emp.aktif) !== 'TIDAK') {
       if (safeEqual_(hashPassword_(password, emp.password_salt), emp.password_hash)) {
+        const rawRole = String(emp.role || 'KASIR').toUpperCase();
+        const normalizedRole = (rawRole === 'DEVELOPER' || rawRole === 'OWNER') ? rawRole : 'KASIR';
         matchedAccount = {
           username: emp.username,
           name: emp.nama_lengkap || emp.username,
-          role: (String(emp.role || 'KASIR').toUpperCase() === 'OWNER') ? 'OWNER' : 'KASIR',
+          role: normalizedRole,
           telegram_chat_id: String(emp.telegram_chat_id || '').trim()
         };
       }
@@ -599,13 +690,17 @@ function handleLoginStep1_(payload) {
     logAudit_('LOGIN_STEP1', username, 'FAILED', 'Password/user salah ke-' + newFails + ' (' + deviceInfo + ')');
 
     if (newFails >= 3) {
-      notifyAdmins_(
+      const warnMsg =
         '⚠️ <b>PERINGATAN KEAMANAN LOGIN</b>\n' +
         'Percobaan login gagal ke-' + newFails + ' pada Web Kasir Ayam Geprek Rakyat.\n' +
         'User dicoba: <code>' + escapeHtml_(username) + '</code>\n' +
         'Perangkat: ' + escapeHtml_(deviceInfo) + '\n' +
-        'Waktu: ' + nowDisplay_()
-      );
+        'Waktu: ' + nowDisplay_();
+      if (safeEqual_(username, expectedDev)) {
+        notifyDevelopers_(warnMsg);
+      } else {
+        notifyAdmins_(warnMsg);
+      }
     }
     return { ok: false, error: 'Username atau kata sandi salah (atau akun nonaktif).' };
   }
@@ -643,17 +738,36 @@ function handleLoginStep1_(payload) {
     'Waktu: ' + nowDisplay_() + '\n\n' +
     '<i>Jika bukan Anda atau bukan shift karyawan ini, abaikan kode dan ketik /kunciweb.</i>';
 
-  // OTP selalu dikirim ke Owner (dan juga ke Telegram karyawan jika didaftarkan)
-  let sent = notifyAdmins_(otpMsg);
-  if (matchedAccount.telegram_chat_id) {
-    if (sendTelegram_(matchedAccount.telegram_chat_id, otpMsg)) sent = true;
+  // Isolasi OTP: DEVELOPER hanya dikirim ke TELEGRAM_DEV_CHAT_IDS (tidak pernah ke Owner/Admin)
+  let sent = false;
+  const isDevAccount = (matchedAccount.role === 'DEVELOPER');
+  if (isDevAccount) {
+    const devIdsRaw = (props.getProperty('TELEGRAM_DEV_CHAT_IDS') || '').trim();
+    if (!devIdsRaw && !matchedAccount.telegram_chat_id) {
+      return {
+        ok: false,
+        error: 'TELEGRAM_DEV_CHAT_IDS belum diisi. Isi User ID Telegram Developer di SETUP_CONFIG lalu jalankan setupDeveloperAccount() di GAS.'
+      };
+    }
+    sent = notifyDevelopers_(otpMsg);
+    if (matchedAccount.telegram_chat_id) {
+      if (sendTelegram_(matchedAccount.telegram_chat_id, otpMsg)) sent = true;
+    }
+  } else {
+    // OTP Owner/Kasir dikirim ke Owner (dan juga ke Telegram karyawan jika didaftarkan)
+    sent = notifyAdmins_(otpMsg);
+    if (matchedAccount.telegram_chat_id) {
+      if (sendTelegram_(matchedAccount.telegram_chat_id, otpMsg)) sent = true;
+    }
   }
 
   if (!sent) {
     const lastErr = PropertiesService.getScriptProperties().getProperty('LAST_TG_ERROR') || '';
     const hint = (lastErr.indexOf('initiate') !== -1 || lastErr.indexOf('chat not found') !== -1)
       ? 'Buka bot Telegram Anda lalu tekan tombol START (/start) terlebih dahulu!'
-      : (lastErr || 'Pastikan TELEGRAM_BOT_TOKEN dan TELEGRAM_ALLOWED_CHAT_IDS (angka) benar.');
+      : (lastErr || (isDevAccount
+          ? 'Pastikan TELEGRAM_BOT_TOKEN dan TELEGRAM_DEV_CHAT_IDS (angka) benar.'
+          : 'Pastikan TELEGRAM_BOT_TOKEN dan TELEGRAM_ALLOWED_CHAT_IDS (angka) benar.'));
     return {
       ok: false,
       error: 'Gagal mengirim kode 2FA ke Telegram: ' + hint
@@ -666,7 +780,9 @@ function handleLoginStep1_(payload) {
     require_2fa: true,
     challenge_id: challengeId,
     expires_in: OTP_TTL_SECONDS,
-    message: 'Kode 2FA 6 digit telah dikirim ke Telegram Anda.'
+    message: isDevAccount
+      ? 'Kode 2FA 6 digit telah dikirim ke Telegram khusus Developer.'
+      : 'Kode 2FA 6 digit telah dikirim ke Telegram Anda.'
   };
 }
 
@@ -706,12 +822,16 @@ function handleLoginStep2_(payload) {
   const token = issueSessionToken_(data.username, userRole, userName);
   logAudit_('LOGIN_STEP2', data.username, 'SUCCESS', userRole + ' | ' + data.device);
 
-  notifyAdmins_(
+  const loginSuccessMsg =
     '✅ <b>Login Berhasil (' + userRole + ')</b>\n' +
     'Nama: <b>' + escapeHtml_(userName) + '</b> (<code>' + escapeHtml_(data.username) + '</code>)\n' +
     'Perangkat: ' + escapeHtml_(data.device) + '\n' +
-    'Waktu: ' + nowDisplay_()
-  );
+    'Waktu: ' + nowDisplay_();
+  if (userRole === 'DEVELOPER') {
+    notifyDevelopers_(loginSuccessMsg);
+  } else {
+    notifyAdmins_(loginSuccessMsg);
+  }
 
   return {
     ok: true,
@@ -732,21 +852,53 @@ function changePassword_(payload, username) {
   const props = PropertiesService.getScriptProperties();
   const oldPass = String(payload.old_password || '');
   const newPass = String(payload.new_password || '');
+  const uname = String(username || '').trim().toLowerCase();
 
   if (newPass.length < 8) {
     return { ok: false, error: 'Kata sandi baru minimal 8 karakter.' };
   }
 
-  const salt = props.getProperty('ADMIN_PASSWORD_SALT') || '';
-  const currentHash = props.getProperty('ADMIN_PASSWORD_HASH') || '';
-  if (!safeEqual_(hashPassword_(oldPass, salt), currentHash)) {
-    return { ok: false, error: 'Kata sandi lama tidak sesuai.' };
-  }
+  const expectedDev = (props.getProperty('DEV_USERNAME') || 'developer').toLowerCase();
+  const expectedOwner = (props.getProperty('ADMIN_USERNAME') || 'owner').toLowerCase();
 
-  const newSalt = generateRandomHex_(32);
-  const newHash = hashPassword_(newPass, newSalt);
-  props.setProperty('ADMIN_PASSWORD_SALT', newSalt);
-  props.setProperty('ADMIN_PASSWORD_HASH', newHash);
+  if (safeEqual_(uname, expectedDev) && props.getProperty('DEV_PASSWORD_HASH')) {
+    const salt = props.getProperty('DEV_PASSWORD_SALT') || '';
+    const currentHash = props.getProperty('DEV_PASSWORD_HASH') || '';
+    if (!safeEqual_(hashPassword_(oldPass, salt), currentHash)) {
+      return { ok: false, error: 'Kata sandi lama Developer tidak sesuai.' };
+    }
+    const newSalt = generateRandomHex_(32);
+    const newHash = hashPassword_(newPass, newSalt);
+    props.setProperty('DEV_PASSWORD_SALT', newSalt);
+    props.setProperty('DEV_PASSWORD_HASH', newHash);
+  } else if (safeEqual_(uname, expectedOwner)) {
+    const salt = props.getProperty('ADMIN_PASSWORD_SALT') || '';
+    const currentHash = props.getProperty('ADMIN_PASSWORD_HASH') || '';
+    if (!safeEqual_(hashPassword_(oldPass, salt), currentHash)) {
+      return { ok: false, error: 'Kata sandi lama Owner tidak sesuai.' };
+    }
+    const newSalt = generateRandomHex_(32);
+    const newHash = hashPassword_(newPass, newSalt);
+    props.setProperty('ADMIN_PASSWORD_SALT', newSalt);
+    props.setProperty('ADMIN_PASSWORD_HASH', newHash);
+  } else {
+    const sh = ensureUsersSheet_();
+    const values = sh.getDataRange().getValues();
+    let found = false;
+    for (let r = 1; r < values.length; r++) {
+      if (String(values[r][0]).trim().toLowerCase() === uname) {
+        if (!safeEqual_(hashPassword_(oldPass, values[r][3]), values[r][4])) {
+          return { ok: false, error: 'Kata sandi lama tidak sesuai.' };
+        }
+        const newSalt = generateRandomHex_(32);
+        const newHash = hashPassword_(newPass, newSalt);
+        sh.getRange(r + 1, 4, 1, 2).setValues([[newSalt, newHash]]);
+        found = true;
+        break;
+      }
+    }
+    if (!found) return { ok: false, error: 'Akun tidak ditemukan.' };
+  }
 
   // Cabut semua sesi lain
   const nextVer = Number(props.getProperty('SESSION_VERSION') || '1') + 1;
@@ -814,7 +966,9 @@ function verifySessionToken_(token) {
  * ============================================================================ */
 
 function getBootstrapData_(period, role, username) {
-  const isOwner = (!role || role === 'OWNER');
+  const upRole = String(role || 'DEVELOPER').toUpperCase();
+  const isDeveloper = (upRole === 'DEVELOPER');
+  const isOwner = (upRole === 'OWNER' || upRole === 'DEVELOPER');
   ensureMenuFotoColumn_();
   ensureCategorySheet_();
   ensureAyamBakarStock_();
@@ -856,13 +1010,15 @@ function getBootstrapData_(period, role, username) {
     users: isOwner ? getSafeUsersList_() : [],
     shifts: allShifts,
     audit_logs: auditLogs,
-    telegram_settings: isOwner ? getTelegramSettings_() : null,
+    telegram_settings: isDeveloper ? getTelegramSettings_() : null,
+    system_config: isDeveloper ? getSystemConfig_() : null,
     report: isOwner ? buildFinancialReport_(period || 'today', transaksi, belanja, keuangan, stok) : null
   };
 }
 
 function createSale_(payload, operator, role, username) {
-  const isOwner = (!role || role === 'OWNER');
+  const upRole = String(role || 'DEVELOPER').toUpperCase();
+  const isOwner = (upRole === 'OWNER' || upRole === 'DEVELOPER');
   if (!isOwner && username) {
     const activeShift = getActiveShiftForUser_(username);
     if (!activeShift) {
@@ -2095,6 +2251,18 @@ function notifyAdmins_(htmlMessage) {
   return anySent;
 }
 
+function notifyDevelopers_(htmlMessage) {
+  const props = PropertiesService.getScriptProperties();
+  const raw = props.getProperty('TELEGRAM_DEV_CHAT_IDS') || '';
+  const ids = raw.split(',').map(s => s.trim()).filter(Boolean);
+  if (ids.length === 0) return false;
+  let anySent = false;
+  ids.forEach(id => {
+    if (sendTelegram_(id, htmlMessage)) anySent = true;
+  });
+  return anySent;
+}
+
 function testTelegram2FA() {
   const props = PropertiesService.getScriptProperties();
   const token = props.getProperty('TELEGRAM_BOT_TOKEN') || '';
@@ -2570,26 +2738,35 @@ function getSafeUsersList_() {
   }));
 }
 
-function saveEmployeeUser_(payload, ownerUser) {
+function saveEmployeeUser_(payload, actorUser, actorRole) {
   const sh = ensureUsersSheet_();
   const username = String(payload.username || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
   const nama = String(payload.nama_lengkap || '').trim();
   const password = String(payload.password || '');
-  const role = (String(payload.role || 'KASIR').toUpperCase() === 'OWNER') ? 'OWNER' : 'KASIR';
+  const rawRole = String(payload.role || 'KASIR').toUpperCase();
+  const role = (rawRole === 'DEVELOPER' || rawRole === 'OWNER') ? rawRole : 'KASIR';
+  const isActorDev = (String(actorRole || '').toUpperCase() === 'DEVELOPER');
   const tgId = String(payload.telegram_chat_id || '').replace(/[^0-9]/g, '');
   const aktif = (payload.aktif === 'TIDAK') ? 'TIDAK' : 'YA';
 
   if (!username || username.length < 3) return { ok: false, error: 'Username minimal 3 karakter (huruf/angka).' };
-  if (!nama) return { ok: false, error: 'Nama lengkap karyawan wajib diisi.' };
+  if (!nama) return { ok: false, error: 'Nama lengkap user wajib diisi.' };
+  if (role === 'DEVELOPER' && !isActorDev) {
+    return { ok: false, error: 'Hanya Developer (Superadmin) yang dapat membuat atau menetapkan role Developer.' };
+  }
 
-  const ownerUsername = (PropertiesService.getScriptProperties().getProperty('ADMIN_USERNAME') || 'owner').toLowerCase();
-  if (username === ownerUsername) {
-    return { ok: false, error: 'Username tersebut sudah dipakai akun Owner utama.' };
+  const primaryOwner = (PropertiesService.getScriptProperties().getProperty('ADMIN_USERNAME') || 'owner').toLowerCase();
+  const primaryDev = (PropertiesService.getScriptProperties().getProperty('DEV_USERNAME') || 'developer').toLowerCase();
+  if (username === primaryOwner || username === primaryDev) {
+    return { ok: false, error: 'Username "' + username + '" adalah akun sistem utama (Owner/Developer).' };
   }
 
   const values = sh.getDataRange().getValues();
   for (let r = 1; r < values.length; r++) {
     if (String(values[r][0]).trim().toLowerCase() === username) {
+      if (String(values[r][2] || '').toUpperCase() === 'DEVELOPER' && !isActorDev) {
+        return { ok: false, error: 'Akun Developer tidak dapat diubah oleh Owner.' };
+      }
       let salt = values[r][3];
       let hash = values[r][4];
       if (password) {
@@ -2600,7 +2777,7 @@ function saveEmployeeUser_(payload, ownerUser) {
       sh.getRange(r + 1, 1, 1, 8).setValues([[
         username, sanitizeCell_(nama), role, salt, hash, tgId, aktif, values[r][7] || nowIso_()
       ]]);
-      logAudit_('SAVE_USER', ownerUser, 'SUCCESS', 'Update user: ' + username + ' (' + role + ')');
+      logAudit_('SAVE_USER', actorUser, 'SUCCESS', 'Update user: ' + username + ' (' + role + ')');
       return { ok: true, message: 'Data user "' + nama + '" diperbarui.' };
     }
   }
@@ -2609,21 +2786,25 @@ function saveEmployeeUser_(payload, ownerUser) {
   const salt = generateRandomHex_(32);
   const hash = hashPassword_(password, salt);
   sh.appendRow([username, sanitizeCell_(nama), role, salt, hash, tgId, aktif, nowIso_()]);
-  logAudit_('CREATE_USER', ownerUser, 'SUCCESS', 'Tambah user baru: ' + username + ' (' + role + ')');
+  logAudit_('CREATE_USER', actorUser, 'SUCCESS', 'Tambah user baru: ' + username + ' (' + role + ')');
   notifyAdmins_('👤 <b>User Karyawan Baru Ditambahkan</b>\nNama: <b>' + escapeHtml_(nama) + '</b>\nUsername: <code>' + escapeHtml_(username) + '</code>\nRole: <b>' + role + '</b>');
   return { ok: true, message: 'Akun karyawan "' + nama + '" berhasil dibuat.' };
 }
 
-function deleteEmployeeUser_(payload, ownerUser) {
+function deleteEmployeeUser_(payload, actorUser, actorRole) {
   const username = String(payload.username || '').trim().toLowerCase();
   if (!username) return { ok: false, error: 'Username kosong.' };
+  const isActorDev = (String(actorRole || '').toUpperCase() === 'DEVELOPER');
   const sh = ensureUsersSheet_();
   const values = sh.getDataRange().getValues();
   for (let r = 1; r < values.length; r++) {
     if (String(values[r][0]).trim().toLowerCase() === username) {
+      if (String(values[r][2] || '').toUpperCase() === 'DEVELOPER' && !isActorDev) {
+        return { ok: false, error: 'Akun Developer tidak dapat dihapus oleh Owner.' };
+      }
       sh.deleteRow(r + 1);
-      handleLogoutAll_(ownerUser);
-      logAudit_('DELETE_USER', ownerUser, 'SUCCESS', 'Hapus user: ' + username);
+      handleLogoutAll_(actorUser);
+      logAudit_('DELETE_USER', actorUser, 'SUCCESS', 'Hapus user: ' + username);
       return { ok: true, message: 'Akun "' + username + '" dihapus.' };
     }
   }
@@ -3007,4 +3188,267 @@ function saveTelegramSettings_(payload, ownerUser) {
 
   logAudit_('TG_SETTINGS', ownerUser, 'SUCCESS', 'Update Allowed IDs (' + cleanIds.length + ' user) & alert toggles');
   return { ok: true, settings: getTelegramSettings_(), message: 'Pengaturan Telegram & Allowed User IDs berhasil disimpan!' };
+}
+
+/* ============================================================================
+ * 10. DEVELOPER SUPERADMIN SYSTEM CONFIG & WEBHOOK API (v1.6)
+ * ============================================================================ */
+
+function getSystemConfig_() {
+  const props = PropertiesService.getScriptProperties();
+  let ssUrl = '';
+  try { ssUrl = getSpreadsheet_().getUrl(); } catch (e) {}
+  return {
+    app_version: APP_VERSION,
+    has_bot_token: !!props.getProperty('TELEGRAM_BOT_TOKEN'),
+    has_gemini_key: !!props.getProperty('GEMINI_API_KEY'),
+    gemini_model: props.getProperty('GEMINI_MODEL') || 'gemini-3.5-flash-lite',
+    require_2fa: props.getProperty('REQUIRE_2FA') !== 'false',
+    web_app_url: props.getProperty('WEB_APP_URL') || '',
+    github_pages_url: props.getProperty('GITHUB_PAGES_URL') || '',
+    spreadsheet_url: ssUrl,
+    dev_telegram_chat_ids: props.getProperty('TELEGRAM_DEV_CHAT_IDS') || '',
+    session_version: props.getProperty('SESSION_VERSION') || '1'
+  };
+}
+
+function saveSystemConfig_(payload, devUser) {
+  const props = PropertiesService.getScriptProperties();
+  const updated = [];
+
+  if (payload.gemini_model && String(payload.gemini_model).trim()) {
+    props.setProperty('GEMINI_MODEL', String(payload.gemini_model).trim());
+    updated.push('GEMINI_MODEL');
+  }
+  if (typeof payload.require_2fa === 'boolean') {
+    props.setProperty('REQUIRE_2FA', payload.require_2fa ? 'true' : 'false');
+    updated.push('REQUIRE_2FA');
+  }
+  if (payload.web_app_url && String(payload.web_app_url).trim()) {
+    props.setProperty('WEB_APP_URL', String(payload.web_app_url).trim());
+    updated.push('WEB_APP_URL');
+  }
+  if (payload.github_pages_url && String(payload.github_pages_url).trim()) {
+    props.setProperty('GITHUB_PAGES_URL', String(payload.github_pages_url).trim());
+    updated.push('GITHUB_PAGES_URL');
+  }
+  if (payload.new_bot_token && String(payload.new_bot_token).trim()) {
+    props.setProperty('TELEGRAM_BOT_TOKEN', String(payload.new_bot_token).trim());
+    updated.push('TELEGRAM_BOT_TOKEN');
+  }
+  if (payload.new_gemini_key && String(payload.new_gemini_key).trim()) {
+    props.setProperty('GEMINI_API_KEY', String(payload.new_gemini_key).trim());
+    updated.push('GEMINI_API_KEY');
+  }
+  if (payload.dev_telegram_chat_ids !== undefined) {
+    const cleanedDevIds = String(payload.dev_telegram_chat_ids || '')
+      .split(',')
+      .map(s => s.replace(/[^0-9-]/g, '').trim())
+      .filter(Boolean)
+      .join(',');
+    props.setProperty('TELEGRAM_DEV_CHAT_IDS', cleanedDevIds);
+    updated.push('TELEGRAM_DEV_CHAT_IDS');
+  }
+
+  logAudit_('DEV_SYS_CONFIG', devUser, 'SUCCESS', 'Update konfigurasi sistem: ' + (updated.join(', ') || 'tidak ada perubahan'));
+  return {
+    ok: true,
+    system_config: getSystemConfig_(),
+    message: 'Konfigurasi sistem Developer berhasil disimpan (' + (updated.join(', ') || 'tersimpan') + ').'
+  };
+}
+
+function registerTelegramWebhookApi_(devUser) {
+  try {
+    registerTelegramWebhook();
+    logAudit_('DEV_WEBHOOK', devUser, 'SUCCESS', 'Registrasi ulang webhook Telegram dari Dashboard Developer');
+    return { ok: true, message: 'Webhook Bot Telegram berhasil didaftarkan ulang!' };
+  } catch (err) {
+    return { ok: false, error: 'Gagal mendaftarkan webhook: ' + err.message };
+  }
+}
+
+function handleForgotPasswordStep1_(payload) {
+  const props = PropertiesService.getScriptProperties();
+  const cache = CacheService.getScriptCache();
+  const username = String(payload.username || '').trim().toLowerCase();
+  const deviceInfo = String(payload.device || 'Web Browser').slice(0, 80);
+
+  if (!username) {
+    return { ok: false, error: 'Masukkan username akun yang ingin direset kata sandinya.' };
+  }
+
+  const rateKey = 'FPW_RATE_' + username;
+  const reqCount = Number(cache.get(rateKey) || '0');
+  if (reqCount >= 5) {
+    return { ok: false, error: 'Terlalu banyak permintaan reset. Coba lagi dalam 15 menit.' };
+  }
+  cache.put(rateKey, String(reqCount + 1), LOCKOUT_SECONDS);
+
+  const expectedDev = (props.getProperty('DEV_USERNAME') || 'developer').toLowerCase();
+  const expectedOwner = (props.getProperty('ADMIN_USERNAME') || 'owner').toLowerCase();
+
+  let target = null;
+  if (safeEqual_(username, expectedDev) && props.getProperty('DEV_PASSWORD_HASH')) {
+    target = { username: expectedDev, name: 'Developer', role: 'DEVELOPER', kind: 'DEV', telegram_chat_id: '' };
+  } else if (safeEqual_(username, expectedOwner) && props.getProperty('ADMIN_PASSWORD_HASH')) {
+    target = { username: expectedOwner, name: 'Owner', role: 'OWNER', kind: 'OWNER', telegram_chat_id: '' };
+  } else {
+    const emp = findEmployeeByUsername_(username);
+    if (emp && String(emp.aktif) !== 'TIDAK') {
+      const r = String(emp.role || 'KASIR').toUpperCase();
+      target = {
+        username: emp.username,
+        name: emp.nama_lengkap || emp.username,
+        role: (r === 'DEVELOPER' || r === 'OWNER') ? r : 'KASIR',
+        kind: 'SHEET_USER',
+        telegram_chat_id: String(emp.telegram_chat_id || '').trim()
+      };
+    }
+  }
+
+  if (!target) {
+    logAudit_('FORGOT_PW_STEP1', username, 'NOT_FOUND', deviceInfo);
+    return { ok: false, error: 'Username tidak ditemukan atau akun sedang nonaktif.' };
+  }
+
+  const otp = generateSixDigitOtp_();
+  const challengeId = generateRandomHex_(24);
+  const otpHash = sha256Hex_(otp + ':' + challengeId);
+
+  cache.put('FPW_' + challengeId, JSON.stringify({
+    username: target.username,
+    name: target.name,
+    role: target.role,
+    kind: target.kind,
+    otpHash: otpHash,
+    attempts: 0,
+    device: deviceInfo
+  }), OTP_TTL_SECONDS);
+
+  const msg =
+    '🔑 <b>RESET KATA SANDI — AYAM GEPREK RAKYAT JAMBI</b>\n\n' +
+    'Akun: <b>' + escapeHtml_(target.name) + '</b> (<code>' + escapeHtml_(target.username) + '</code> &bull; ' + target.role + ')\n' +
+    'Kode OTP Reset: <code>' + otp + '</code>\n' +
+    'Berlaku: <b>5 menit</b> (sekali pakai)\n' +
+    'Perangkat: ' + escapeHtml_(deviceInfo) + '\n' +
+    'Waktu: ' + nowDisplay_() + '\n\n' +
+    '<i>Jika Anda tidak meminta reset kata sandi, abaikan kode ini.</i>';
+
+  let sent = false;
+  const isDevTarget = (target.role === 'DEVELOPER');
+  if (isDevTarget) {
+    const devIdsRaw = (props.getProperty('TELEGRAM_DEV_CHAT_IDS') || '').trim();
+    if (!devIdsRaw && !target.telegram_chat_id) {
+      return {
+        ok: false,
+        error: 'TELEGRAM_DEV_CHAT_IDS belum diisi. Isi User ID Telegram Developer di SETUP_CONFIG lalu jalankan setupDeveloperAccount() di GAS.'
+      };
+    }
+    sent = notifyDevelopers_(msg);
+    if (target.telegram_chat_id) {
+      if (sendTelegram_(target.telegram_chat_id, msg)) sent = true;
+    }
+  } else {
+    sent = notifyAdmins_(msg);
+    if (target.telegram_chat_id) {
+      if (sendTelegram_(target.telegram_chat_id, msg)) sent = true;
+    }
+  }
+
+  if (!sent) {
+    return {
+      ok: false,
+      error: isDevTarget
+        ? 'Gagal mengirim OTP reset ke Telegram Developer. Pastikan TELEGRAM_DEV_CHAT_IDS benar & bot sudah di-/start.'
+        : 'Gagal mengirim OTP reset ke Telegram. Pastikan Bot Telegram aktif.'
+    };
+  }
+
+  logAudit_('FORGOT_PW_STEP1', target.username, 'OTP_SENT', target.role + ' | ' + deviceInfo);
+  return {
+    ok: true,
+    challenge_id: challengeId,
+    message: isDevTarget
+      ? 'Kode OTP reset 6 digit telah dikirim ke Telegram khusus Developer.'
+      : 'Kode OTP reset 6 digit telah dikirim ke Telegram Admin/Owner.'
+  };
+}
+
+function handleForgotPasswordStep2_(payload) {
+  const props = PropertiesService.getScriptProperties();
+  const cache = CacheService.getScriptCache();
+  const challengeId = String(payload.challenge_id || '').trim();
+  const otp = String(payload.otp || '').replace(/\D/g, '');
+  const newPass = String(payload.new_password || '');
+  const confirmPass = String(payload.confirm_password || '');
+
+  if (!challengeId || otp.length !== 6) {
+    return { ok: false, error: 'Masukkan 6 digit kode OTP reset dari Telegram.' };
+  }
+  if (newPass.length < 6) {
+    return { ok: false, error: 'Kata sandi baru minimal 6 karakter.' };
+  }
+  if (newPass !== confirmPass) {
+    return { ok: false, error: 'Konfirmasi kata sandi (Retype Password) tidak cocok.' };
+  }
+
+  const raw = cache.get('FPW_' + challengeId);
+  if (!raw) {
+    return { ok: false, error: 'Kode OTP reset sudah kedaluwarsa. Ulangi permintaan lupa kata sandi.' };
+  }
+
+  const data = JSON.parse(raw);
+  if (data.attempts >= 3) {
+    cache.remove('FPW_' + challengeId);
+    return { ok: false, error: 'Terlalu banyak percobaan OTP salah. Ulangi dari awal.' };
+  }
+
+  const candidate = sha256Hex_(otp + ':' + challengeId);
+  if (!safeEqual_(candidate, data.otpHash)) {
+    data.attempts += 1;
+    cache.put('FPW_' + challengeId, JSON.stringify(data), OTP_TTL_SECONDS);
+    return { ok: false, error: 'Kode OTP salah. Sisa percobaan: ' + (3 - data.attempts) };
+  }
+
+  cache.remove('FPW_' + challengeId);
+  const newSalt = generateRandomHex_(32);
+  const newHash = hashPassword_(newPass, newSalt);
+
+  if (data.kind === 'DEV') {
+    props.setProperty('DEV_PASSWORD_SALT', newSalt);
+    props.setProperty('DEV_PASSWORD_HASH', newHash);
+  } else if (data.kind === 'OWNER') {
+    props.setProperty('ADMIN_PASSWORD_SALT', newSalt);
+    props.setProperty('ADMIN_PASSWORD_HASH', newHash);
+  } else {
+    const sh = ensureUsersSheet_();
+    const values = sh.getDataRange().getValues();
+    let updated = false;
+    for (let r = 1; r < values.length; r++) {
+      if (String(values[r][0]).trim().toLowerCase() === String(data.username).toLowerCase()) {
+        sh.getRange(r + 1, 4, 1, 2).setValues([[newSalt, newHash]]);
+        updated = true;
+        break;
+      }
+    }
+    if (!updated) return { ok: false, error: 'Akun tidak ditemukan di database.' };
+  }
+
+  // Cabut sesi lama untuk keamanan
+  const nextVer = Number(props.getProperty('SESSION_VERSION') || '1') + 1;
+  props.setProperty('SESSION_VERSION', String(nextVer));
+
+  logAudit_('RESET_PASSWORD', data.username, 'SUCCESS', data.role + ' | ' + data.device);
+  const resetDoneMsg =
+    '✅ <b>Kata Sandi Berhasil Direset</b>\n' +
+    'Akun: <b>' + escapeHtml_(data.name) + '</b> (<code>' + escapeHtml_(data.username) + '</code> &bull; ' + data.role + ')\n' +
+    'Waktu: ' + nowDisplay_();
+  if (data.role === 'DEVELOPER') {
+    notifyDevelopers_(resetDoneMsg);
+  } else {
+    notifyAdmins_(resetDoneMsg);
+  }
+
+  return { ok: true, message: 'Kata sandi berhasil diperbarui! Silakan login dengan kata sandi baru Anda.' };
 }

@@ -1958,3 +1958,15 @@ table.data-table tr:last-child td {
     max-width: 100% !important;
   }
 }
+
+/* V1.6 DEVELOPER SUPERADMIN BADGE */
+.role-pill.dev {
+  background: #EEF2FF;
+  color: #3730A3;
+  border-color: #C7D2FE;
+}
+.badge-indigo {
+  background: #EEF2FF;
+  color: #3730A3;
+  border: 1px solid #C7D2FE;
+}
